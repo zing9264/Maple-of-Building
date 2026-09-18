@@ -1,0 +1,307 @@
+/*
+ * 新程式自己的樣式。不載入上游的樣式表，也不鎖 zoom ——
+ * 1600px 的視窗就是 1600px 的排版寬，@media 的斷點是真的。
+ *
+ * 前半是色票。名稱沿用舊的（--section-bg、--input-bg…），因為還有幾支重用的元件
+ * （萌獸頁、對話框）的 scoped style 讀的是這些變數。
+ */
+
+:root {
+  --page-bg: #1b2542;
+  --section-bg: #414866;
+  --sunken-bg: rgba(27, 37, 66, 0.5);
+  --input-bg: rgba(66, 72, 109, 0.56);
+  --border-color: rgba(220, 232, 255, 0.22);
+  --border-soft: rgba(220, 232, 255, 0.14);
+  --text-color: #f3f8ff;
+  --muted-color: #9aa6c2;
+  --faint-color: #7f8db0;
+  --accent-color: #7fb7ec;
+  --accent-ink: #1b2542;
+  --good-color: #8fdca2;
+  --warn-color: #e2b06a;
+  --bad-color: #e28a8a;
+
+  /* 潛能階級（台版）：傳說綠、罕見金、稀有紫、特殊藍。綁英文 key，不綁中文字串 */
+  --rank-legendary: #5ec46f;
+  --rank-unique: #e0b64a;
+  --rank-epic: #b07ce0;
+  --rank-rare: #5da8e8;
+
+  --radius-md: 10px;
+  --radius-sm: 7px;
+  --space-2: 5px;
+  --space-3: 8px;
+  --space-5: 12px;
+  --fs-sm: 11px;
+  --fs-md: 12px;
+  --fs-lg: 13px;
+  --density-control-h: 26px;
+  --compact-toolbar-h: 48px;
+
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--page-bg);
+  color: var(--text-color);
+  font-family: 'Segoe UI', 'SF Pro Display', 'Microsoft JhengHei', sans-serif;
+  font-size: var(--fs-md);
+  line-height: 1.5;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(220, 232, 255, 0.18);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+/* ── 共用元件 ── */
+
+.card {
+  background: var(--section-bg);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: var(--space-5);
+  min-width: 0;
+}
+
+.card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 8px;
+  font-size: var(--fs-lg);
+  font-weight: 700;
+}
+
+.hint {
+  margin: 6px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--muted-color);
+  line-height: 1.6;
+}
+
+.hint b {
+  color: #c8d4e8;
+}
+
+.warn {
+  margin: 8px 0 0;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(226, 176, 106, 0.45);
+  background: rgba(226, 176, 106, 0.12);
+  color: var(--warn-color);
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+}
+
+.empty {
+  margin: 0;
+  padding: 18px 8px;
+  text-align: center;
+  color: var(--muted-color);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.input {
+  height: var(--density-control-h);
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--input-bg);
+  outline: none;
+  min-width: 0;
+}
+
+.input:focus {
+  border-color: var(--accent-color);
+}
+
+.input::placeholder {
+  color: #6d7a9c;
+}
+
+.input:disabled {
+  opacity: 0.5;
+}
+
+.btn {
+  height: var(--density-control-h);
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--input-bg);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  border-color: var(--accent-color);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btn--primary {
+  background: var(--accent-color);
+  border-color: var(--accent-color);
+  color: var(--accent-ink);
+  font-weight: 700;
+}
+
+.btn--sm {
+  height: 22px;
+  padding: 0 9px;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(220, 232, 255, 0.1);
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.tag--warn {
+  background: rgba(226, 176, 106, 0.22);
+  color: var(--warn-color);
+}
+
+.tag--good {
+  background: rgba(94, 196, 111, 0.2);
+  color: var(--good-color);
+}
+
+.tag--accent {
+  background: rgba(127, 183, 236, 0.2);
+  color: var(--accent-color);
+}
+
+.chip {
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--input-bg);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.chip.on {
+  border-color: var(--accent-color);
+  background: rgba(127, 183, 236, 0.2);
+  color: var(--accent-color);
+  font-weight: 700;
+}
+
+.good {
+  color: var(--good-color);
+}
+.bad {
+  color: var(--bad-color);
+}
+.muted {
+  color: var(--muted-color);
+}
+
+/* 浮在畫面上的東西：右鍵選單、下拉、懸停卡 */
+.pop {
+  position: fixed;
+  z-index: 50;
+  background: rgba(42, 51, 88, 0.98);
+  border: 1px solid rgba(220, 232, 255, 0.24);
+  border-radius: var(--radius-md);
+  box-shadow: 0 14px 32px rgba(12, 18, 38, 0.45);
+}
+
+.menu {
+  min-width: 168px;
+  padding: 5px;
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  text-align: left;
+  font-size: var(--fs-md);
+  cursor: pointer;
+}
+
+.menu-item:hover:not(:disabled) {
+  background: rgba(127, 183, 236, 0.18);
+  color: var(--accent-color);
+}
+
+/* 不能做的動作留在原位、劃掉 —— 玩家才知道不是找不到，是這種東西不能這樣做 */
+.menu-item:disabled {
+  color: #5f6a88;
+  text-decoration: line-through;
+  cursor: default;
+}
+
+.menu-item--danger {
+  color: var(--bad-color);
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 3px 6px;
+  background: rgba(220, 232, 255, 0.18);
+}
+
+.menu-note {
+  padding: 4px 8px 2px;
+  font-size: 10px;
+  color: var(--faint-color);
+  line-height: 1.45;
+}

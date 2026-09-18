@@ -1,0 +1,25 @@
+node_modules
+dist
+coverage
+*.local
+.DS_Store
+.vs/
+.claude/
+*.log
+/src-tauri/target
+/src-tauri/gen/schemas
+tools/building/parser.mjs
+
+# 裝備基底爬蟲：進度檔與角色名單含個人資訊，不進版控
+tools/building/.crawl-state.json
+tools/building/names*.txt
+tools/building/guilds*.txt
+
+# 爬蟲原始回應快取：已剝掉名稱只留雜湊，但裝備組合仍可能指認到人，且檔案很大
+tools/building/.crawl-cache.jsonl
+
+# 開發時的 localStorage 備份（含 API Key），不進版控
+tools/building/.autosave.json
+
+# 發布打包的輸出（exe、zip）
+dist-portable/

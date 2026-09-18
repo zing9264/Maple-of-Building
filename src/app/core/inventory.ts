@@ -1,0 +1,193 @@
+// 物品欄裡的道具，以及「同步」對它做了什麼。純函式。
+//
+// 物品欄裝三種東西：
+//   worn    同步當下身上穿的那一組。鎖定 —— 它是比對的基準，改了就對不上帳。
+//           要動它，先複製一份。
+//   preset  遊戲裡另外兩組 preset 的裝備。資料本來就跟著回來了，丟掉可惜；
+//           但它們不是基準，所以當一般道具：不鎖、可刪。
+//   made    玩家自己的：複製出來的、製作台做的。
+//
+// 重新同步只換掉 worn 與 preset 兩種，made 一律不動。
+
+import type { EquipmentItem } from '@/building/services/nexonApi'
+import type { Recipe } from './recipe'
+
+export type ItemKind = 'worn' | 'preset' | 'made'
+
+export interface AppItem {
+  id: string
+  kind: ItemKind
+  /** 唯讀：不能改、不能刪 */
+  locked: boolean
+  /** 來自遊戲的哪一組 preset（worn 是同步當下啟用的那組） */
+  preset?: number
+  /** 一律是 API 的形狀，核心函式才能不分來源一體適用 */
+  api: EquipmentItem
+  /** 玩家填的市價 */
+  price?: { amount: number; unit: 'meso' | 'cash' }
+  /**
+   * 製作台的配方。自製的道具才有 —— 留著它，下次「修改這件」才能接著改
+   * （星火挑了哪幾條、幾階，從成品的總數是拆不回來的）。
+   */
+  recipe?: Recipe
+  /** 從哪一隻角色複製來的（別隻角色的裝備可以拿來試穿） */
+  from?: string
+}
+
+/** SET 的內容：格子 → 道具 id */
+export type SlotMap = Record<string, string>
+
+/**
+ * 存檔前剝掉用不到的大欄位。完整回應一件約 8KB，剝掉說明與外觀圖後約 2KB ——
+ * 三組 preset 七十幾件，差別是 600KB 對 150KB，localStorage 只有 5MB。
+ */
+export function slimItem(item: EquipmentItem): EquipmentItem {
+  const copy = { ...item } as EquipmentItem & Record<string, unknown>
+  delete copy.item_description
+  delete copy.item_shape_icon
+  delete copy.item_shape_name
+  return copy
+}
+
+/**
+ * 兩件道具是不是同一件。
+ *
+ * 三組 preset 大部分格子穿的是同一件（只換幾件掉寶裝），不去重的話物品欄會多出
+ * 五十件一模一樣的東西。用名稱＋總數值＋潛能當指紋：數值全同就當同一件 ——
+ * 就算真的是兩件不同的實體，對比較來說也沒有差別。
+ */
+export function itemSignature(item: EquipmentItem): string {
+  return JSON.stringify([
+    item.item_name,
+    item.starforce,
+    item.item_total_option,
+    item.potential_option_1,
+    item.potential_option_2,
+    item.potential_option_3,
+    item.additional_potential_option_1,
+    item.additional_potential_option_2,
+    item.additional_potential_option_3,
+  ])
+}
+
+export interface SyncedEquipment {
+  presetNo: number
+  equipment: readonly EquipmentItem[]
+  presets: Record<number, readonly EquipmentItem[]>
+}
+
+export interface MergeResult {
+  items: AppItem[]
+  /** 身上那一組：格子 → 道具 id */
+  worn: SlotMap
+  /** 遊戲的三組 preset 各自對應到哪些道具（去重後可能指向 worn 的那件） */
+  presetMaps: Record<number, SlotMap>
+}
+
+export function mergeSync(existing: readonly AppItem[], synced: SyncedEquipment): MergeResult {
+  const kept = existing.filter((item) => item.kind === 'made')
+  const items: AppItem[] = []
+  const bySignature = new Map<string, string>()
+  const worn: SlotMap = {}
+
+  for (const raw of synced.equipment) {
+    const api = slimItem(raw)
+    const id = `worn:${api.item_equipment_slot}`
+    items.push({ id, kind: 'worn', locked: true, preset: synced.presetNo, api })
+    bySignature.set(itemSignature(api), id)
+    worn[api.item_equipment_slot] = id
+  }
+
+  const presetMaps: Record<number, SlotMap> = {}
+  for (const no of [1, 2, 3]) {
+    const map: SlotMap = {}
+    for (const raw of synced.presets[no] ?? []) {
+      const api = slimItem(raw)
+      const signature = itemSignature(api)
+      let id = bySignature.get(signature)
+      if (!id) {
+        id = `p${no}:${api.item_equipment_slot}`
+        items.push({ id, kind: 'preset', locked: false, preset: no, api })
+        bySignature.set(signature, id)
+      }
+      map[api.item_equipment_slot] = id
+    }
+    presetMaps[no] = map
+  }
+
+  return { items: [...items, ...kept], worn, presetMaps }
+}
+
+/**
+ * 「載入遊戲 P3」要放進 SET 的內容。
+ *
+ * 遊戲的裝備 preset 只管 25 格 —— 圖騰 ×3 與寶石是三組共用的，不在 preset 裡
+ * （實測三組 preset 都沒有這四格）。只拿 preset 的內容會把這四格清空，戰鬥力平白少一截。
+ * 所以 preset 沒管到的格子沿用身上的。
+ *
+ * 「preset 管哪些格子」不寫死，用**現在啟用的那組**來判斷：身上有、而那組 preset 裡沒有的，
+ * 就是共用格。遊戲之後要是把別的格子也改成共用，這裡不用改。
+ */
+export function presetLoadout(worn: SlotMap, activePreset: SlotMap, target: SlotMap): SlotMap {
+  const shared = Object.fromEntries(
+    Object.entries(worn).filter(([slot]) => !(slot in activePreset)),
+  )
+  return { ...shared, ...target }
+}
+
+/** SET 裡指到已經不存在的道具就拿掉（重新同步後，上一批 preset 道具可能不見了） */
+export function pruneSlotMap(map: SlotMap, items: readonly AppItem[]): SlotMap {
+  const alive = new Set(items.map((item) => item.id))
+  return Object.fromEntries(Object.entries(map).filter(([, id]) => alive.has(id)))
+}
+
+/**
+ * 把道具放進某一格。
+ *
+ * 那件道具如果已經戴在這一組的別格（同一顆戒指從戒指2 拿到戒指1），就是**兩格對調** ——
+ * 一顆戒指只有一顆，不能同時出現在兩格。實際換裝與「換上去會差多少」的預估都走這裡，
+ * 不然預估會把同一顆戒指算兩次（實際發生過：身上另一格的戒指顯示 +13%）。
+ */
+export function assignSlot(map: SlotMap, slot: string, itemId: string): SlotMap {
+  const next = { ...map }
+  const from = Object.keys(next).find((key) => next[key] === itemId && key !== slot)
+  const displaced = next[slot]
+  next[slot] = itemId
+  if (from) {
+    if (displaced) next[from] = displaced
+    else delete next[from]
+  }
+  return next
+}
+
+let copyCounter = 0
+
+/**
+ * 複製一份：不鎖、歸玩家所有。鎖定的道具要改，就是先走這一步。
+ * from：從別隻角色那邊拿來的，記下是誰的 —— 物品欄裡才認得出來。
+ */
+export function duplicateItem(item: AppItem, now = Date.now(), from?: string): AppItem {
+  copyCounter += 1
+  return {
+    id: `made:${now.toString(36)}${copyCounter.toString(36)}`,
+    kind: 'made',
+    locked: false,
+    api: JSON.parse(JSON.stringify(item.api)) as EquipmentItem,
+    ...(item.recipe
+      ? { recipe: JSON.parse(JSON.stringify(item.recipe)) as AppItem['recipe'] }
+      : {}),
+    ...(from ? { from } : {}),
+  }
+}
+
+/** 把格子對照表攤成裝備清單；道具放進哪一格，就把它的欄位名稱改成那一格 */
+export function equipmentOf(map: SlotMap, items: readonly AppItem[]): EquipmentItem[] {
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const result: EquipmentItem[] = []
+  for (const [slot, id] of Object.entries(map)) {
+    const item = byId.get(id)
+    // 同一顆戒指可以放進戒指1 或戒指3；武器校正是認「武器」那一格的，所以欄位要跟著格子走
+    if (item) result.push({ ...item.api, item_equipment_slot: slot })
+  }
+  return result
+}
