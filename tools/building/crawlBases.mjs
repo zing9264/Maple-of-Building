@@ -253,6 +253,15 @@ function toBase(item) {
     // 圖示是 CDN 網址（65 字元），五百多件也才 33KB —— 存起來整個裝備庫就有圖
     icon: item.item_icon ?? '',
     seen: 1,
+    // 「這個基底上得了潛能嗎」：API 沒有這個欄位（potential_option_flag 不是那個意思，
+    // 實測連有傳說潛能的裝備也回 false），部位也判斷不了 —— 胸章 7%、寶石 6% 的基底
+    // 上得了，其餘上不了。所以用觀察統計：同一個基底看過夠多件、而且**全部都沒有潛能**，
+    // 才算真的不能上。玩家不一定會洗，所以單一樣本說明不了什麼，要看樣本數。
+    seenPot: item.potential_option_grade ? 1 : 0,
+    seenAdd: item.additional_potential_option_grade ? 1 : 0,
+    // 星力同理：官方也沒有「這件能不能衝星」的欄位，而部位判斷不了 ——
+    // 戒指只有 58.6% 衝得了（覺醒戒指、規範戒指、GLORY小隊戒指這些一律 0★）。
+    seenStar: Number(item.starforce) > 0 ? 1 : 0,
   }
 }
 
@@ -302,6 +311,9 @@ function absorb(items, setEffects, bases, memberships, refreshed) {
     let entry = bases.get(item.item_name)
     if (entry) {
       entry.seen += 1
+      entry.seenPot = (entry.seenPot ?? 0) + (item.potential_option_grade ? 1 : 0)
+      entry.seenAdd = (entry.seenAdd ?? 0) + (item.additional_potential_option_grade ? 1 : 0)
+      entry.seenStar = (entry.seenStar ?? 0) + (Number(item.starforce) > 0 ? 1 : 0)
       entry.slotVotes ??= { [entry.scrollSlots]: 1 }
       const slots = baseScrollSlots(item)
       entry.slotVotes[slots] = (entry.slotVotes[slots] ?? 0) + 1

@@ -1,7 +1,7 @@
 {
   "name": "maple-of-building",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -16,9 +16,11 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:watch": "vitest",
+    "verify:cube": "node tools/building/verifyCube.mjs",
     "pack:portable": "node tools/building/packPortable.mjs",
     "build:release": "node tools/building/buildRelease.mjs",
-    "verify:package": "node tools/building/verifyPackage.mjs"
+    "verify:package": "node tools/building/verifyPackage.mjs",
+    "build:targets": "node tools/building/buildTargetTable.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",

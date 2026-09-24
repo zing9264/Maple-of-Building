@@ -4,3 +4,11 @@ src-tauri/target
 src-tauri/gen
 src/assets
 coverage
+
+# 抓下來的官方機率原始資料（機器產生，不重排）
+src/building/data/tmsCubeOdds.json
+tests/verify/cube/fixtures/tmsCubeOfficial.json
+
+# 爬蟲產出的資料檔（機器寫的，不重排）
+src/building/data/setMemberships.json
+src/building/data/itemBases.json

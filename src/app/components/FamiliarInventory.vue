@@ -51,6 +51,19 @@ function copy(item?: FamiliarItem): void {
   if (made) editingId.value = made.id
 }
 
+/** 市價：楓幣以「億」計、現金以「元」計，跟裝備的市價同一套 */
+function setPrice(item: FamiliarItem, text: string, unit: 'meso' | 'cash'): void {
+  const amount = Number(text)
+  game.updateFamiliar({ ...item, price: amount > 0 ? { amount, unit } : undefined })
+}
+
+const priceText = (item: FamiliarItem): string =>
+  item.price
+    ? item.price.unit === 'meso'
+      ? `${item.price.amount} 億`
+      : `NT$ ${item.price.amount}`
+    : ''
+
 function patchLine(item: FamiliarItem, index: number, patch: { name?: string; value?: number }) {
   const lines = item.lines.map((line, i) => (i === index ? { ...line, ...patch } : line))
   game.updateFamiliar({ ...item, lines })
@@ -93,6 +106,9 @@ function patchLine(item: FamiliarItem, index: number, patch: { name?: string; va
           <span v-if="row.item.locked" title="同步來的，唯讀">🔒</span>
           <b>{{ row.item.name }}</b>
           <span v-if="row.worn" class="tag">身上</span>
+          <span v-if="row.item.price" class="tag" title="市場看到的價格">{{
+            priceText(row.item)
+          }}</span>
           <span v-if="row.placed" class="tag tag--accent">
             在{{ row.here ? '這一格' : FAM_SLOT_LABEL[row.placed] }}
           </span>
@@ -117,6 +133,36 @@ function patchLine(item: FamiliarItem, index: number, patch: { name?: string; va
               })
             "
           />
+          <div class="fam-edit-line fam-edit-price">
+            <span class="muted">市價</span>
+            <input
+              class="input num"
+              inputmode="decimal"
+              :value="row.item.price?.amount ?? ''"
+              placeholder="看到就填，留空＝沒有"
+              @change="
+                setPrice(
+                  row.item,
+                  ($event.target as HTMLInputElement).value,
+                  row.item.price?.unit ?? 'meso',
+                )
+              "
+            />
+            <select
+              class="input"
+              :value="row.item.price?.unit ?? 'meso'"
+              @change="
+                setPrice(
+                  row.item,
+                  String(row.item.price?.amount ?? ''),
+                  ($event.target as HTMLSelectElement).value as 'meso' | 'cash',
+                )
+              "
+            >
+              <option value="meso">億楓幣</option>
+              <option value="cash">台幣</option>
+            </select>
+          </div>
           <div v-for="(line, i) in row.item.lines" :key="i" class="fam-edit-line">
             <select
               class="input"
@@ -249,5 +295,10 @@ function patchLine(item: FamiliarItem, index: number, patch: { name?: string; va
   display: grid;
   grid-template-columns: minmax(0, 1fr) 80px;
   gap: 4px;
+}
+
+.fam-edit-price {
+  grid-template-columns: auto minmax(0, 1fr) 90px;
+  align-items: center;
 }
 </style>

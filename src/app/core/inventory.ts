@@ -11,6 +11,7 @@
 
 import type { EquipmentItem } from '@/building/services/nexonApi'
 import type { Recipe } from './recipe'
+import { OVERALL_BLOCKED_SLOT, OVERALL_PART, OVERALL_SLOT } from './slots'
 
 export type ItemKind = 'worn' | 'preset' | 'made'
 
@@ -38,15 +39,20 @@ export interface AppItem {
 export type SlotMap = Record<string, string>
 
 /**
- * 存檔前剝掉用不到的大欄位。完整回應一件約 8KB，剝掉說明與外觀圖後約 2KB ——
- * 三組 preset 七十幾件，差別是 600KB 對 150KB，localStorage 只有 5MB。
+ * 存檔時保留官方回傳的**所有**欄位。
+ *
+ * 本來會剝掉 item_description／item_shape_icon／item_shape_name 來省空間
+ * （一件 8KB → 2KB，七十幾件差 600KB 對 150KB，localStorage 只有 5MB）。
+ * 現在不剝了，因為 **API 沒有任何欄位說得出「這件能不能上潛能」** ——
+ * `potential_option_flag` 不是那個意思（實測連有傳說潛能的裝備也回 "false"），
+ * 而 item_description 是唯一還有機會寫著「潛在能力：無法強化」的地方。
+ * 判斷要能從「猜部位」升級成「讀道具自己說的」，就得先留著它。
+ *
+ * 存檔失敗（超過配額）不會弄壞資料：store 的 watch 有 try/catch，會顯示「存檔失敗」。
+ * 真的塞不下就回頭只留 item_description，外觀那兩個欄位先砍。
  */
 export function slimItem(item: EquipmentItem): EquipmentItem {
-  const copy = { ...item } as EquipmentItem & Record<string, unknown>
-  delete copy.item_description
-  delete copy.item_shape_icon
-  delete copy.item_shape_name
-  return copy
+  return { ...item }
 }
 
 /**
@@ -148,7 +154,19 @@ export function pruneSlotMap(map: SlotMap, items: readonly AppItem[]): SlotMap {
  * 一顆戒指只有一顆，不能同時出現在兩格。實際換裝與「換上去會差多少」的預估都走這裡，
  * 不然預估會把同一顆戒指算兩次（實際發生過：身上另一格的戒指顯示 +13%）。
  */
-export function assignSlot(map: SlotMap, slot: string, itemId: string): SlotMap {
+/**
+ * 把一件道具放進某一格。原本穿在別格的同一件會搬過來（兩格互換）。
+ *
+ * 給了 items 的話還會套用**套服規則**：套服佔上衣＋褲子兩格，所以穿上套服就自動脫掉褲子、
+ * 穿上褲子就自動脫掉套服 —— 跟遊戲一樣，不會兩件同時掛在身上。
+ * （萌獸與寵物也走這支，它們沒有套服，給不給 items 都一樣。）
+ */
+export function assignSlot(
+  map: SlotMap,
+  slot: string,
+  itemId: string,
+  items?: readonly AppItem[],
+): SlotMap {
   const next = { ...map }
   const from = Object.keys(next).find((key) => next[key] === itemId && key !== slot)
   const displaced = next[slot]
@@ -156,6 +174,15 @@ export function assignSlot(map: SlotMap, slot: string, itemId: string): SlotMap 
   if (from) {
     if (displaced) next[from] = displaced
     else delete next[from]
+  }
+  if (!items) return next
+
+  const partOf = (id: string | undefined) =>
+    id ? items.find((item) => item.id === id)?.api.item_equipment_part : undefined
+  if (slot === OVERALL_SLOT && partOf(itemId) === OVERALL_PART) {
+    delete next[OVERALL_BLOCKED_SLOT]
+  } else if (slot === OVERALL_BLOCKED_SLOT && partOf(next[OVERALL_SLOT]) === OVERALL_PART) {
+    delete next[OVERALL_SLOT]
   }
   return next
 }

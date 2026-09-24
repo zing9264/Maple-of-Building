@@ -140,9 +140,22 @@ const offChecks = computed(() =>
 const powerDiff = computed(() =>
   worn.value && panelPower.value ? worn.value.power / panelPower.value - 1 : null,
 )
+const powerMatches = computed(() => worn.value?.power === panelPower.value)
+/**
+ * 戰鬥力一模一樣，只有幾項能力值是面板比較高 —— 那幾項多的是同步當下的 buff。
+ * API 的能力值是即時的（含 buff），但 API 的戰鬥力不含 buff（實測藜樂：INT、魔攻、爆傷
+ * 面板都多一截，戰鬥力卻分毫不差，重建值也跟遊戲提示框的數字一樣）。這種情況算對上了。
+ */
+const buffOnly = computed(
+  () =>
+    checks.value.length > 0 &&
+    powerMatches.value &&
+    offChecks.value.length > 0 &&
+    offChecks.value.every((check) => check.diff < 0),
+)
 const reconciled = computed(
   () =>
-    checks.value.length > 0 && !offChecks.value.length && worn.value?.power === panelPower.value,
+    checks.value.length > 0 && powerMatches.value && (!offChecks.value.length || buffOnly.value),
 )
 /** 技能那幾格填過了沒。沒填的話重建值一定比面板低，那不是 buff，是還沒填 */
 const skillFilled = computed(() =>
@@ -521,7 +534,7 @@ const debugNotes = computed(() => {
                 v-for="(check, index) in checks"
                 :key="check.label"
                 class="sync-check"
-                :class="{ off: !check.ok && !isSoulGap(index) }"
+                :class="{ off: !check.ok && !isSoulGap(index) && !buffOnly }"
               >
                 <span>{{ check.label }}</span>
                 <span class="num">{{ group(check.rebuilt) }}</span>
@@ -531,7 +544,9 @@ const debugNotes = computed(() => {
                     ? '✓'
                     : isSoulGap(index)
                       ? '✓ 靈魂'
-                      : `${check.diff > 0 ? '+' : '−'}${group(Math.abs(check.diff))}`
+                      : buffOnly
+                        ? `✓ buff +${group(Math.abs(check.diff))}`
+                        : `${check.diff > 0 ? '+' : '−'}${group(Math.abs(check.diff))}`
                 }}</span>
               </div>
             </div>
@@ -545,6 +560,12 @@ const debugNotes = computed(() => {
 
             <p v-if="offChecks.length && !skillFilled" class="warn">
               重建值比面板低 —— <b>下面「技能那一行」還沒填</b>。遊戲的面板含技能，填了才拼得回去。
+            </p>
+            <p v-else-if="buffOnly" class="hint">
+              <b>對上了。</b>{{ offChecks.map((check) => check.label.split('（')[0]).join('、') }}
+              那幾列是 API 面板比較高 —— 同步當下身上有 buff，API 的能力值會把它算進去， 但 API
+              的戰鬥力不含
+              buff，而戰鬥力跟我們算的一模一樣。重建值就是遊戲提示框裡的數字，以它為準。
             </p>
             <p v-else-if="buffSuspected" class="warn">
               面板每一項都比重建值<b>高</b> —— 多半是同步當下身上有 buff。把 buff

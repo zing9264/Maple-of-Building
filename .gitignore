@@ -23,3 +23,9 @@ tools/building/.autosave.json
 
 # 發布打包的輸出（exe、zip）
 dist-portable/
+
+# 爬蟲金鑰（逗號分隔多支），不進版控
+tools/building/.keys
+
+# 驗證與速查表的產出（跑一次就重生，幾 MB 的機器產生檔不進版控）
+reports/

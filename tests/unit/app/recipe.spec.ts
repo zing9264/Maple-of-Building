@@ -8,6 +8,7 @@ import {
   recipeFromItem,
   withStars,
   type ItemBase,
+  type Recipe,
 } from '@/app/core/recipe'
 import type { EquipmentItem } from '@/building/services/nexonApi'
 
@@ -131,8 +132,23 @@ describe('星火', () => {
 })
 
 describe('每一層能不能改，由這件裝備決定', () => {
-  const rules = (name: string, part: string, level: number, total = 8) =>
-    layerRules({ name, part, level, scroll: { used: 0, total, stats: {} } })
+  const rules = (
+    name: string,
+    part: string,
+    level: number,
+    total = 8,
+    over: Partial<Pick<Recipe, 'potential' | 'additional' | 'specialRing' | 'star'>> = {},
+  ) =>
+    layerRules({
+      name,
+      part,
+      level,
+      scroll: { used: 0, total, stats: {} },
+      star: { count: 0, fixed: null },
+      potential: { rank: null, lines: [] },
+      additional: { rank: null, lines: [] },
+      ...over,
+    })
 
   it('一般裝備五層都能改', () => {
     const r = rules('神祕冥界幽靈魔導士手套', '手套', 200)
@@ -173,6 +189,45 @@ describe('每一層能不能改，由這件裝備決定', () => {
         'none',
       ])
     }
+  })
+  it('身上已經有潛能就一定洗得動，不看統計', () => {
+    const special = rules('沒收錄的胸章', '胸章', 100, 0, {
+      potential: { rank: 'legendary', lines: ['INT +13%'] },
+    })
+    expect(special.potential).toBe('edit')
+  })
+
+  it('統計說不出話的底不亂擋（寧可多給一個選項，也不要擋掉真的做得出來的裝備）', () => {
+    const unknown = rules('資料庫裡沒有的胸章', '胸章', 100, 0)
+    expect(unknown.potential).toBe('edit')
+  })
+
+  it('徽章跟胸章是兩回事，徽章照樣能洗', () => {
+    const r = rules('米特拉的憤怒：法師', '徽章', 200, 0)
+    expect(r.potential).toBe('edit')
+  })
+
+  it('衝不了星的基底：星力那層關掉（覺醒戒指 278 件觀察全是 0★）', () => {
+    expect(rules('覺醒戒指', '戒指', 120, 0).star).toBe('none')
+    expect(rules('永恆火焰戒指', '戒指', 120, 0).star).toBe('none')
+    // 同部位衝得了星的照樣開著
+    expect(rules('頂級培羅德戒指', '戒指', 150, 7).star).toBe('edit')
+  })
+
+  it('身上已經有星就一定衝得動，不看統計', () => {
+    const starred = rules('覺醒戒指', '戒指', 120, 0, { star: { count: 5, fixed: null } })
+    expect(starred.star).toBe('edit')
+  })
+
+  it('特殊戒指五層全鎖（打王掉的）', () => {
+    const r = rules('永續戒指', '戒指', 110, 0, { specialRing: 4 })
+    expect([r.scroll, r.star, r.flame, r.potential, r.additional]).toEqual([
+      'none',
+      'none',
+      'none',
+      'none',
+      'none',
+    ])
   })
 })
 

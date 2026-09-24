@@ -106,7 +106,32 @@ export function fitsSlot(item: EquipmentItem, slot: string): boolean {
   const part = item.item_equipment_part
   if (slot === '武器') return isWeaponPart(part)
   if (slot === '輔助武器') return SECONDARY_PARTS.has(part)
+  // 套服沒有自己的格子：穿在上衣那一格，同時佔掉褲子那一格
+  if (part === OVERALL_PART) return slot === OVERALL_SLOT
   return part === slotFamily(slot)
+}
+
+// ── 套服：一件佔兩格 ──
+//
+// 遊戲裡穿套服就不能再穿褲子。格子表沒有「套服」這一格，它就穿在上衣那一格 ——
+// 所以**算戰鬥力時一定要把褲子那格拿掉**，不然一件套服會憑空多帶一條褲子的數值。
+// 這在比價時差很多：滅龍騎士盔甲(套服) 換掉的是「上衣＋褲子」兩件，不是一件。
+
+export const OVERALL_PART = '套服'
+export const OVERALL_SLOT = '上衣'
+export const OVERALL_BLOCKED_SLOT = '褲/裙'
+
+/**
+ * 套用套服規則：清單裡有套服穿在上衣，就把褲子那一格的道具拿掉。
+ * 所有算戰鬥力的地方都要先過這一層（useColumns.compute 是唯一入口）。
+ */
+export function applyOverall(list: readonly EquipmentItem[]): EquipmentItem[] {
+  const hasOverall = list.some(
+    (item) =>
+      item.item_equipment_slot === OVERALL_SLOT && item.item_equipment_part === OVERALL_PART,
+  )
+  if (!hasOverall) return [...list]
+  return list.filter((item) => item.item_equipment_slot !== OVERALL_BLOCKED_SLOT)
 }
 
 export function slotLabel(slot: string): string {

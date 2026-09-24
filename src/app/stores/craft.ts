@@ -20,7 +20,7 @@ import {
 } from '../core/recipe'
 import { useGameStore } from './game'
 
-export type PageId = 'sync' | 'gear' | 'craft' | 'debug'
+export type PageId = 'sync' | 'gear' | 'craft' | 'plan' | 'debug'
 
 const PAGE_KEY = 'mb2.page'
 
@@ -41,7 +41,7 @@ export const useCraftStore = defineStore('app.craft', () => {
   const saved = localStorage.getItem(PAGE_KEY) as PageId | null
   // 還沒同步過的人，開起來一定是同步頁 —— 其他頁沒資料可看。
   // 製作台的草稿不存檔，重開就沒了，所以也不會一開就停在製作台
-  const page = ref<PageId>(game.active && saved === 'gear' ? 'gear' : 'sync')
+  const page = ref<PageId>(game.active && (saved === 'gear' || saved === 'plan') ? saved : 'sync')
   watch(page, (id) => localStorage.setItem(PAGE_KEY, id))
 
   const draft = ref<CraftDraft | null>(null)

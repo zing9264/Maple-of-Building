@@ -10,18 +10,49 @@ import { MAX_FLAME_LINES, type FlameGrade, type FlameType } from '@/building/cor
 import type { PotentialRank, PotentialSlot } from '@/building/data/potentials'
 import { RANK_LABEL, formatPercent, formatPower, group } from '../core/itemView'
 import { flameChoices, flameText, linePool, validLines } from '../core/materials'
-import { flameOption, layerRules, starOption, withStars } from '../core/recipe'
+import { eventRules, flameOption, layerRules, starOption, withStars } from '../core/recipe'
+import { useGameStore } from '../stores/game'
+import { valuate } from '../core/valuation'
+import { cheapestWithin, scoreContextOf } from '../core/targets'
+import { cubeBreakdown } from '../core/cube'
 import { slotLabel } from '../core/slots'
+import {
+  PRICE_DATE,
+  addPick,
+  blockedReason,
+  expectedRoll,
+  formatMeso,
+  formatTwd,
+  removePick,
+  rollOptions,
+  scrollById,
+  scrollCost,
+  scrollTargetsFor,
+  scrollsFor,
+  setPickRoll,
+  type ScrollDef,
+} from '../core/scrolls'
 import { useCraftStore } from '../stores/craft'
+import { usePriceStore } from '../stores/prices'
 import { useColumns } from '../composables/useColumns'
+import { localPoint } from '../composables/useUiScale'
 
 const craft = useCraftStore()
+const prices = usePriceStore()
 const columns = useColumns()
 
 const draft = computed(() => craft.draft)
 const recipe = computed(() => craft.draft?.recipe ?? null)
-const rules = computed(() => (recipe.value ? layerRules(recipe.value) : null))
+const game = useGameStore()
+const rules = computed(() => {
+  if (!recipe.value) return null
+  const base = layerRules(recipe.value)
+  // 活動裝：玩家標記「不可改造」的，每一層都鎖住
+  return game.isEventName(recipe.value.name) ? eventRules(base) : base
+})
 const statSlots = computed(() => columns.worn.value?.slots ?? null)
+/** 換算分數要知道主屬與攻擊力是哪個字（法師 INT／魔攻） */
+const scoreContext = computed(() => scoreContextOf(statSlots.value))
 
 // ── 手上拿著的材料 ──
 
@@ -83,14 +114,31 @@ function onDropFlame(index: number): void {
   onDragEnd()
 }
 const onKey = (event: KeyboardEvent): void => {
-  if (event.key === 'Escape') held.value = null
+  if (event.key === 'Escape') {
+    held.value = null
+    priceMenu.value = null
+  }
 }
-onMounted(() => window.addEventListener('keydown', onKey))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+const closePriceMenu = (): void => {
+  priceMenu.value = null
+}
+onMounted(() => {
+  window.addEventListener('keydown', onKey)
+  window.addEventListener('click', closePriceMenu)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKey)
+  window.removeEventListener('click', closePriceMenu)
+})
 
 // ── 材料區 ──
 
-type Tab = 'main' | 'additional' | 'flame'
+type Tab = 'scroll' | 'main' | 'additional' | 'flame'
+
+/** 這件能上哪些卷軸（勳章不能、心臟全部都能） */
+const scrollTargets = computed(() =>
+  recipe.value ? scrollTargetsFor(recipe.value.part) : { targets: [], note: '' },
+)
 const tab = ref<Tab>('main')
 const showOthers = ref(false)
 
@@ -98,6 +146,11 @@ const tabs = computed(() => {
   const r = rules.value
   if (!r) return []
   return [
+    {
+      id: 'scroll' as const,
+      label: '卷軸',
+      on: r.scroll === 'edit' && scrollTargets.value.targets.length > 0,
+    },
     { id: 'main' as const, label: '潛能', on: r.potential === 'edit' },
     { id: 'additional' as const, label: '附加潛能', on: r.additional === 'edit' },
     { id: 'flame' as const, label: '星火', on: r.flame === 'edit' },
@@ -117,7 +170,8 @@ const pickOf = (slot: PotentialSlot) =>
   slot === 'main' ? recipe.value!.potential : recipe.value!.additional
 
 const pool = computed(() => {
-  if (!recipe.value || !statSlots.value || tab.value === 'flame') return null
+  if (!recipe.value || !statSlots.value || tab.value === 'flame' || tab.value === 'scroll')
+    return null
   return linePool(recipe.value, pickOf(tab.value).rank, tab.value, statSlots.value)
 })
 
@@ -131,6 +185,8 @@ function setRank(slot: PotentialSlot, rank: PotentialRank): void {
 }
 
 function onLine(slot: PotentialSlot, index: number): void {
+  const mode = slot === 'main' ? rules.value?.potential : rules.value?.additional
+  if (mode !== 'edit') return
   const pick = pickOf(slot)
   const current = held.value
   if (current?.kind === 'line' && current.slot === slot) {
@@ -175,7 +231,7 @@ function useOwnFlames(): void {
 
 function onFlame(index: number): void {
   const r = recipe.value
-  if (!r || r.flame.manual) return
+  if (!r || r.flame.manual || rules.value?.flame !== 'edit') return
   const current = held.value
   if (current?.kind === 'flame') {
     const lines = [...r.flame.lines]
@@ -186,7 +242,7 @@ function onFlame(index: number): void {
   if (r.flame.lines[index]) r.flame.lines = r.flame.lines.filter((_, i) => i !== index)
 }
 
-// ── 卷軸：v1 不碰卷軸資料庫，直接填「這層總共加了什麼」──
+// ── 卷軸：「這層總共加了什麼」可以直接填；從下面材料挑卷軸也是加進這裡 ──
 
 const SCROLL_STATS: ReadonlyArray<[keyof NumericOption, string]> = [
   ['str', 'STR'],
@@ -224,6 +280,140 @@ function setScrollUsed(count: number): void {
 function onLayerChanged(): void {
   if (recipe.value?.star.fixed) recipe.value.star.fixed = null
 }
+
+// ── 卷軸材料：點一張＝用掉一格、效果加進上面的總數 ──
+
+const attackKind = computed(() => (statSlots.value?.attack === 'magicPower' ? 'magic' : 'attack'))
+const showOtherKind = ref(false)
+
+const KIND_TEXT = { magic: '魔攻', attack: '攻擊力' } as const
+
+function effectText(scroll: ScrollDef): string {
+  const options = rollOptions(scroll)
+  const attack =
+    options.length > 1
+      ? `+${options[0][0]}～+${options[options.length - 1][0]}（期望 ${expectedRoll(scroll).toFixed(2)}）`
+      : `+${scroll.attack}`
+  const parts = [`${KIND_TEXT[scroll.kind]} ${attack}`]
+  if (scroll.roll && (scroll.target === 'weapon1h' || scroll.target === 'weapon2h'))
+    parts[0] = `四屬＋${parts[0]}`
+  else if (scroll.stat) parts.push(`四屬 +${scroll.stat}`)
+  if (scroll.defense) parts.push(`防禦 +${scroll.defense}`)
+  return parts.join('、')
+}
+
+const scrollChoices = computed(() => {
+  const r = recipe.value
+  if (!r) return []
+  return scrollsFor(r.part, attackKind.value).map((scroll) => {
+    const price = prices.scrollPrice(scroll.id)
+    return {
+      scroll,
+      effect: effectText(scroll),
+      blocked: blockedReason(scroll, r.level),
+      price,
+      own: scroll.kind === attackKind.value,
+    }
+  })
+})
+
+const shownScrolls = computed(() =>
+  scrollChoices.value.filter((choice) => choice.own || showOtherKind.value),
+)
+const otherKindCount = computed(() => scrollChoices.value.filter((c) => !c.own).length)
+
+function useScroll(scroll: ScrollDef): void {
+  if (!recipe.value) return
+  recipe.value.scroll = addPick(recipe.value.scroll, scroll)
+  onLayerChanged()
+}
+
+function unuseScroll(index: number): void {
+  if (!recipe.value) return
+  recipe.value.scroll = removePick(recipe.value.scroll, index)
+  onLayerChanged()
+}
+
+function setRoll(index: number, value: string): void {
+  if (!recipe.value) return
+  recipe.value.scroll = setPickRoll(recipe.value.scroll, index, Number(value))
+  onLayerChanged()
+}
+
+const pickedScrolls = computed(() =>
+  (recipe.value?.scroll.picks ?? []).map((pick) => {
+    const scroll = scrollById(pick.id)
+    return { pick, scroll, options: scroll ? rollOptions(scroll) : [] }
+  }),
+)
+
+const valuation = computed(() =>
+  craft.draft
+    ? valuate(
+        { recipe: craft.draft.recipe, price: craft.draft.price },
+        {
+          scrollMeso: (id) => prices.scrollPrice(id).meso,
+          cubeTwd: (id) => prices.cubeTwd(id),
+          cubeUnit: (id) => prices.cubeUnit(id),
+        },
+        scoreContext.value,
+      )
+    : null,
+)
+
+/**
+ * 最省的洗法常常是「一直鎖第三排」—— 便宜但要卡幾十週（氣息一週只有 4 次）。
+ * 所以另外挑一條一週內做得完的，兩個都給玩家看。
+ */
+const fastRoute = computed(() => {
+  const routes = valuation.value?.self?.routes ?? []
+  const best = routes[0]
+  if (!best || best.weeks <= 1) return null
+  const fast = cheapestWithin(routes, 1)
+  return fast && fast !== best ? fast : null
+})
+
+const scrollSpend = computed(() =>
+  scrollCost(recipe.value?.scroll.picks, (id) => prices.scrollPrice(id).meso),
+)
+
+// ── 右鍵改價：沒設定就用預設價 ──
+
+const priceMenu = ref<{ x: number; y: number; scroll: ScrollDef; text: string } | null>(null)
+
+function openScrollPrice(scroll: ScrollDef, event: MouseEvent): void {
+  const current = prices.scrollPrice(scroll.id)
+  priceMenu.value = {
+    ...localPoint(event),
+    scroll,
+    text: current.mine && current.meso !== null ? String(current.meso / 100_000_000) : '',
+  }
+}
+
+function saveScrollPrice(): void {
+  const menu = priceMenu.value
+  if (!menu) return
+  const amount = Number(menu.text)
+  prices.setPrice(menu.scroll.id, menu.text.trim() && amount >= 0 ? amount * 100_000_000 : null)
+  priceMenu.value = null
+}
+
+function resetScrollPrice(): void {
+  if (!priceMenu.value) return
+  prices.setPrice(priceMenu.value.scroll.id, null)
+  priceMenu.value = null
+}
+
+const priceMenuDefault = computed(() => {
+  const menu = priceMenu.value
+  if (!menu) return ''
+  const fallback = prices.scrollPrice(menu.scroll.id).fallback
+  if (fallback !== null)
+    return `預設 ${formatMeso(fallback)}（${menu.scroll.avg7d !== null ? '7 日平均' : '當時最低'}，${PRICE_DATE}）`
+  return menu.scroll.listed
+    ? `沒有預設價（${PRICE_DATE} 沒有成交資訊，${menu.scroll.listed}）`
+    : `沒有預設價（${PRICE_DATE} 沒有成交資訊）`
+})
 
 // ── 星力：五顆一組，點到第幾顆前面全亮 ──
 
@@ -413,6 +603,32 @@ const heldText = computed(() => {
                 </button>
                 <span v-else class="tag">鎖定</span>
               </span>
+              <span v-if="pickedScrolls.length" class="row lay-wrap">
+                <span class="muted lay-note">用了</span>
+                <span v-for="(entry, i) in pickedScrolls" :key="i" class="stat-chip">
+                  {{ entry.scroll?.name ?? `（認不得的卷軸 ${entry.pick.id}）` }}
+                  <select
+                    v-if="entry.options.length > 1"
+                    class="roll-select num"
+                    :value="entry.pick.roll"
+                    title="實際骰到多少"
+                    @change="setRoll(i, ($event.target as HTMLSelectElement).value)"
+                  >
+                    <option v-for="[value, p] in entry.options" :key="value" :value="value">
+                      +{{ value }}（{{ p }}%）
+                    </option>
+                  </select>
+                  <button
+                    v-if="rules.scroll === 'edit'"
+                    type="button"
+                    class="stat-x"
+                    aria-label="拿掉這張"
+                    @click="unuseScroll(i)"
+                  >
+                    ×
+                  </button>
+                </span>
+              </span>
               <span class="row lay-wrap">
                 <span class="muted lay-note">這層總共加了</span>
                 <label v-for="[key, label] in scrollFilled" :key="key" class="stat-chip">
@@ -447,7 +663,15 @@ const heldText = computed(() => {
                 </template>
               </span>
             </span>
-            <span class="lay-sum">自行輸入</span>
+            <span class="lay-sum">
+              <template v-if="pickedScrolls.length">
+                {{ scrollSpend.meso ? formatMeso(scrollSpend.meso) : '' }}
+                <span v-if="scrollSpend.unpriced" class="warn-text">
+                  {{ scrollSpend.unpriced }} 張沒有價</span
+                >
+              </template>
+              <template v-else>自行輸入</template>
+            </span>
           </div>
 
           <!-- 星力 -->
@@ -615,10 +839,146 @@ const heldText = computed(() => {
           <p v-else class="hint">認不得這個職業，沒辦法算。</p>
 
           <div class="side-sep"></div>
-          <div class="side-title">自己做要花</div>
+          <div class="side-title">這件的三個價</div>
+          <div v-if="valuation" class="price3">
+            <div class="price3-card" :class="{ on: valuation.choice === 'self' }">
+              <small class="muted">自製期望</small>
+              <b v-if="valuation.self?.potential" class="num">
+                {{
+                  valuation.self.potential.twd !== null
+                    ? `NT$ ${(valuation.self.potential.twd + valuation.self.scrollTwd).toLocaleString()}`
+                    : cubeBreakdown(valuation.self.potential)
+                }}
+              </b>
+              <b v-else class="num">{{
+                valuation.self?.twd ? `NT$ ${valuation.self.twd}` : '—'
+              }}</b>
+              <small class="muted">{{
+                valuation.self?.potential?.label ?? (valuation.self ? '潛能沒設定' : '')
+              }}</small>
+            </div>
+            <div class="price3-card">
+              <small class="muted">親手模擬</small>
+              <b v-if="valuation.sim" class="num">
+                {{
+                  valuation.sim.cubes
+                    .map((c) => `${c.name.replace('方塊', '')} ${c.count}`)
+                    .join('・')
+                }}
+              </b>
+              <b v-else class="num">—</b>
+              <small class="muted">{{
+                valuation.sim ? '「使用方塊」實際點的' : '還沒點過方塊'
+              }}</small>
+            </div>
+            <div class="price3-card" :class="{ on: valuation.choice === 'market' }">
+              <small class="muted">市價</small>
+              <b class="num">{{
+                valuation.market !== null ? `NT$ ${valuation.market.toLocaleString()}` : '—'
+              }}</b>
+              <small class="muted">下面填</small>
+            </div>
+          </div>
+          <p v-if="valuation?.choice" class="hint side-sub">
+            <span class="tag tag--good">{{
+              valuation.choice === 'self' ? '自己做較省' : '買現成較省'
+            }}</span>
+            規劃頁預設用這個價。
+          </p>
+          <div class="side-rows">
+            <!-- 主潛能與附加潛能各查各的表：分數 → 那一檔 → 那一檔的耗量 -->
+            <template v-for="layer in valuation?.self?.layers ?? []" :key="layer.slot">
+              <div class="side-row">
+                <span class="muted">{{ layer.label }}・查表</span>
+                <span class="num">
+                  {{ layer.tier.min }} 分那一檔
+                  <small class="muted">
+                    {{ layer.tier.name ? `（${layer.tier.name}）` : '' }}這件
+                    {{ layer.tier.score }} 分
+                  </small>
+                </span>
+              </div>
+              <!-- 耗量：哪一種方塊各幾顆，不是總顆數 -->
+              <div v-for="entry in layer.best.byCube" :key="entry.cube.id" class="side-row">
+                <span class="muted">{{ entry.cube.name }}</span>
+                <span class="num">
+                  {{ Math.ceil(entry.mean) }} 顆
+                  <small class="muted">{{
+                    entry.twd !== null ? `NT$ ${entry.twd.toLocaleString()}` : '沒有價'
+                  }}</small>
+                </span>
+              </div>
+              <div v-if="layer.best.essence" class="side-row">
+                <span class="muted">神祕的氣息（鎖詞）</span>
+                <span class="num">
+                  {{ layer.best.essence.toLocaleString() }}
+                  <small class="muted">{{ layer.best.weeks }} 週</small>
+                </span>
+              </div>
+              <div v-for="(step, i) in layer.best.steps" :key="i" class="side-row">
+                <span class="muted">步驟 {{ i + 1 }}</span>
+                <span class="muted step-what">
+                  {{ step.cube.name.replace('方塊', '') }} {{ Math.ceil(step.mean) }} 顆 ·
+                  {{ step.what }}
+                </span>
+              </div>
+            </template>
+            <div v-if="!valuation?.self?.layers.length" class="side-row">
+              <span class="muted">潛能</span><span class="num">—</span>
+            </div>
+            <div class="side-row">
+              <span class="muted">卷軸 {{ pickedScrolls.length }} 張</span>
+              <span class="num">
+                {{
+                  scrollSpend.meso
+                    ? `${formatMeso(scrollSpend.meso)}（${formatTwd(scrollSpend.meso)}）`
+                    : '—'
+                }}
+              </span>
+            </div>
+            <div class="side-row">
+              <span class="muted">星力</span><span class="muted">之後才算</span>
+            </div>
+            <div class="side-row">
+              <span class="muted">星火</span><span class="muted">不算（活動免費）</span>
+            </div>
+          </div>
+          <p v-if="fastRoute" class="hint side-sub warn-text">
+            上面那條最省，但氣息一週只有 4 次 ⇒ 要
+            {{ Math.ceil(valuation!.self!.potential!.weeks) }} 週。一週內做得完的最省是「{{
+              fastRoute.label
+            }}」：{{ cubeBreakdown(fastRoute)
+            }}{{ fastRoute.twd !== null ? `（NT$ ${fastRoute.twd.toLocaleString()}）` : '' }}。
+          </p>
+          <p v-if="scrollSpend.unpriced" class="hint side-sub warn-text">
+            {{ scrollSpend.unpriced }} 張卷軸沒有價，沒算進去 —— 在下面卷軸上按右鍵填你的價。
+          </p>
+          <div v-if="(valuation?.self?.routes.length ?? 0) > 1" class="side-rows routes">
+            <div class="side-row routes-head">
+              <span class="muted">其他洗法</span><span class="muted">比過的都列出來</span>
+            </div>
+            <div
+              v-for="route in valuation!.self!.routes.slice(1)"
+              :key="route.label"
+              class="side-row"
+            >
+              <span class="muted">{{ route.label }}</span>
+              <span class="num">
+                {{ route.twd !== null ? `NT$ ${route.twd.toLocaleString()}` : '—' }}
+                <small class="muted">
+                  {{ cubeBreakdown(route)
+                  }}{{ route.essence ? ` · 氣息 ${route.essence.toLocaleString()}` : '' }}
+                </small>
+              </span>
+            </div>
+          </div>
           <p class="hint side-sub">
-            期望方塊、氣息、週數：<b>還沒提供</b>。機率模型還沒做，而且罕見與傳說階的權重資料還沒抓齊
-            —— 寧可空著，也不放一個猜的數字。
+            自製期望＝<b>洗到「這件裝備這一檔」最省要多少</b>。做法是先把三條詞換算成分數 （主屬
+            13%＝13 分、全屬 10%＝10.5、爆傷 8%＝14、BOSS 40%＝13），查表找它達到的門檻，
+            再比過幾條常見路線挑最省的（只用一種方塊、或先用閃炫洗出最強的那條擺第三排再用恢復鎖住）。
+            <b>算的是「這一檔」而不是「這三個字」</b> —— 13/13/10 跟 13/13/7全屬 同一檔，價一樣。
+            不是理論最優：每洗一顆都能改策略的話組合太多，這裡只比玩家真的會走的路線。
+            機率用台服官方公告；方塊價在「管理 ▸ 價目表」可以改，打開「用商城價折台幣」才算進花費。
           </p>
 
           <div class="side-sep"></div>
@@ -668,8 +1028,56 @@ const heldText = computed(() => {
         </button>
       </div>
 
+      <!-- 卷軸 -->
+      <template v-if="tab === 'scroll'">
+        <p v-if="scrollTargets.note" class="hint">{{ scrollTargets.note }}</p>
+        <div class="mat-scrolls">
+          <button
+            v-for="choice in shownScrolls"
+            :key="choice.scroll.id"
+            type="button"
+            class="opt opt--tall scroll-opt"
+            :class="{ 'opt--off': !!choice.blocked }"
+            :disabled="!!choice.blocked || recipe.scroll.used >= recipe.scroll.total"
+            :title="choice.blocked || '點一下用一張；右鍵設定你的價格'"
+            @click="useScroll(choice.scroll)"
+            @contextmenu.prevent.stop="openScrollPrice(choice.scroll, $event)"
+          >
+            <span>{{ choice.scroll.name }}</span>
+            <small>{{ choice.blocked || choice.effect }}</small>
+            <small class="scroll-price" :class="{ mine: choice.price.mine }">
+              <i v-if="choice.price.mine" class="dot" title="你設定的價格"></i>
+              {{ choice.price.meso !== null ? formatMeso(choice.price.meso) : '沒有價' }}
+              <template v-if="choice.scroll.rate < 1">
+                · 成功率 {{ choice.scroll.rate * 100 }}%</template
+              >
+            </small>
+          </button>
+        </div>
+        <div class="row mat-more">
+          <button
+            v-if="otherKindCount"
+            type="button"
+            class="btn btn--sm"
+            @click="showOtherKind = !showOtherKind"
+          >
+            {{
+              showOtherKind
+                ? '收起'
+                : `${attackKind === 'magic' ? '攻擊力' : '魔力'}卷軸 ${otherKindCount} 種…`
+            }}
+          </button>
+          <span class="hint craft-sub">
+            點一下用一張（{{ recipe.scroll.used }} / {{ recipe.scroll.total }} 格）。價格是
+            {{ PRICE_DATE }} 拍賣場的 7 日平均，會過時 ——
+            <b>右鍵</b>可以改成你看到的價，有小點的是你改過的。
+            主屬性、手套卷軸很便宜不列，照舊在上面「這層總共加了」手填。
+          </span>
+        </div>
+      </template>
+
       <!-- 潛能／附加潛能 -->
-      <template v-if="tab !== 'flame' && pool">
+      <template v-if="(tab === 'main' || tab === 'additional') && pool">
         <div class="mat-row">
           <span class="mat-label">① 潛能等級</span>
           <button
@@ -824,6 +1232,43 @@ const heldText = computed(() => {
           </p>
         </template>
       </template>
+
+      <div
+        v-if="priceMenu"
+        class="pop menu price-pop"
+        :style="{ left: `${priceMenu.x}px`, top: `${priceMenu.y}px` }"
+        @click.stop
+      >
+        <div class="menu-note">
+          <b>{{ priceMenu.scroll.name }}</b
+          ><br />{{ priceMenuDefault }}
+        </div>
+        <div class="row price-pop-row">
+          <input
+            v-model="priceMenu.text"
+            class="input grow num"
+            inputmode="decimal"
+            placeholder="留空＝用預設價"
+            @keyup.enter="saveScrollPrice"
+          />
+          <span class="muted">億楓幣</span>
+        </div>
+        <div class="row price-pop-row">
+          <button
+            type="button"
+            class="btn btn--sm"
+            :disabled="!prices.scrollPrice(priceMenu.scroll.id).mine"
+            @click="resetScrollPrice"
+          >
+            還原預設價
+          </button>
+          <span class="grow"></span>
+          <button type="button" class="btn btn--sm" @click="priceMenu = null">取消</button>
+          <button type="button" class="btn btn--sm btn--primary" @click="saveScrollPrice">
+            確定
+          </button>
+        </div>
+      </div>
 
       <div v-if="held" class="held">
         <b>手上拿著</b>
@@ -1266,6 +1711,84 @@ const heldText = computed(() => {
 
 .mat-more {
   margin: 6px 0;
+}
+
+.price3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.price3-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  min-width: 0;
+}
+
+.price3-card.on {
+  border-color: var(--accent-color);
+  background: rgba(127, 183, 236, 0.16);
+}
+
+.price3-card small {
+  font-size: 10px;
+}
+
+.mat-scrolls {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.scroll-opt {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.scroll-price {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.scroll-price.mine {
+  color: var(--accent-color) !important;
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-color);
+}
+
+.warn-text {
+  color: var(--warn-color);
+}
+
+.roll-select {
+  padding: 0 2px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--input-bg);
+  color: inherit;
+  font-size: 11px;
+}
+
+.price-pop {
+  width: 260px;
+}
+
+.price-pop-row {
+  gap: 6px;
+  padding: 4px 6px;
 }
 
 .mat-flames {

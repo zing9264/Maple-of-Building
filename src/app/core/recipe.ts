@@ -27,7 +27,8 @@ import { weaponSetFromName } from '@/building/core/weaponDerive'
 import { isWeaponPart } from '@/building/data/equipSlots'
 import { canFlame } from '@/building/data/flameParts'
 import { subcategoryOf } from '@/building/data/partSubcategory'
-import { hasPotential, type PotentialRank } from '@/building/data/potentials'
+import { hasPotential, type PotentialRank, type PotentialSlot } from '@/building/data/potentials'
+import { canTakePotential, canTakeStar } from './bases'
 import type { EquipmentItem, ItemOption } from '@/building/services/nexonApi'
 import { EQUIP_SLOTS, fitsSlot } from './slots'
 
@@ -35,6 +36,12 @@ export interface PotentialPick {
   rank: PotentialRank | null
   /** 最多三條，已套好數值的顯示字串（「INT +13%」） */
   lines: string[]
+}
+
+/** 製作台上用掉的一張卷軸。roll＝實際骰到的攻擊力（有隨機值的才有） */
+export interface ScrollPick {
+  id: string
+  roll?: number
 }
 
 export interface Recipe {
@@ -45,16 +52,34 @@ export interface Recipe {
   /** 白：基底。稱號、圖騰這類沒有打造層的道具，數值全在這裡 */
   base: NumericOption
   /**
-   * 紫：卷軸。v1 不碰卷軸資料庫 —— 種類太雜、很多卷本來就沒有可估的期望值，
-   * 所以只記兩件事：用掉幾格、這層總共加了什麼。
+   * 紫：卷軸。stats 永遠是這層的總數（算戰鬥力只看它）。
+   * picks 是從卷軸資料庫挑的那幾張 —— 挑一張就把它的效果加進 stats、拿掉就減回去，
+   * 所以玩家照樣可以直接改總數（同步來的裝備只有總數，拆不回是哪幾張）。
+   * picks 只拿來算花了多少錢。
    */
-  scroll: { used: number; total: number; stats: NumericOption }
+  scroll: { used: number; total: number; stats: NumericOption; picks?: ScrollPick[] }
   /** 黃：星力。fixed 有值＝星數沒動過，沿用遊戲算的那份 */
   star: { count: number; fixed: NumericOption | null }
   /** 藍綠：星火。manual 有值＝沿用同步來的總數；玩家改成自己挑之後就是 lines */
   flame: { lines: FlameLine[]; manual: NumericOption | null; bossReward: boolean }
   potential: PotentialPick
   additional: PotentialPick
+  /**
+   * 特殊戒指（規範、永續…）的技能等級。這種戒指是打王隨機掉的，
+   * 沒有潛能、沒有卷軸格、不能衝星 —— 想要更好的只能再去打王，不在配裝的範圍內。
+   */
+  specialRing?: number
+  /** 這件的方塊帳（「使用方塊」裡實際點掉的）—— 親手模擬的那個價 */
+  cubes?: CubeLedger
+}
+
+export interface CubeLedger {
+  /** 方塊 id → 用掉幾顆 */
+  spent: Record<string, number>
+  /** 神祕的氣息用掉多少 */
+  essence: number
+  /** 開始洗之前估的（期望值），留著跟實際比 */
+  estimate?: { cube: string; mean: number; median: number; p90: number; target: string[][] }
 }
 
 export type LayerMode = 'edit' | 'locked' | 'none'
@@ -105,12 +130,102 @@ const FIXED_STARS = 22
  *
  * 一般裝備五層、創世命運三層、稱號圖騰零層 —— 同一個製作台、同一條規則。
  */
-export function layerRules(recipe: Pick<Recipe, 'name' | 'part' | 'level' | 'scroll'>): LayerRules {
+/** 活動裝（玩家標記「不可改造」）：可以換上換下、跟別的比，但每一層都鎖住 */
+export function eventRules(rules: LayerRules): LayerRules {
+  const lock = (mode: LayerMode): LayerMode => (mode === 'none' ? 'none' : 'locked')
+  return {
+    scroll: lock(rules.scroll),
+    star: lock(rules.star),
+    flame: lock(rules.flame),
+    potential: lock(rules.potential),
+    additional: lock(rules.additional),
+    note: '活動裝：數值固定，不能改造。可以換上換下、跟別的比；要取消標記，在物品欄對它按右鍵。',
+  }
+}
+
+// ── 轉換：創世 → 命運、副手 → 阿斯特拉。都是「產生一件新道具」，不是一個畫面 ──
+
+/**
+ * 命運武器超越：星力固定 22、卷軸鎖住（繼承）、星火繼承、潛能繼承並上調、靈魂繼承（角色層級，不用管）。
+ * 上調規則照遊戲內比較畫面：潛能的 BOSS +5%；附加的 BOSS +2%、無視防禦 +2%。
+ * 其他詞遊戲畫面沒列，照原樣繼承（台版的攻擊力% 已經是 +1% 版，不再變）。
+ */
+export function toFortune(source: Recipe, fortuneBase: Recipe): Recipe {
+  const bump = (text: string, re: RegExp, add: number) =>
+    text.replace(re, (_, pre: string, n: string) => `${pre}${Number(n) + add}%`)
+  const next = JSON.parse(JSON.stringify(source)) as Recipe
+  next.name = fortuneBase.name
+  next.level = fortuneBase.level
+  next.icon = fortuneBase.icon ?? next.icon
+  next.base = fortuneBase.base
+  next.star = { count: FIXED_STARS, fixed: null }
+  next.potential.lines = next.potential.lines.map((t) =>
+    bump(t, /^(攻擊BOSS怪物時傷害增加 \+)(\d+)%$/, 5),
+  )
+  next.additional.lines = next.additional.lines.map((t) =>
+    bump(bump(t, /^(攻擊BOSS怪物時傷害增加 \+)(\d+)%$/, 2), /^(無視怪物防禦力 \+)(\d+)%$/, 2),
+  )
+  delete next.cubes
+  return next
+}
+
+/** 打造成阿斯特拉：潛能與附加繼承，其餘層清空（阿斯特拉的卷軸、星力、星火不能強化） */
+export function toAstra(source: Recipe): Recipe {
+  const next = JSON.parse(JSON.stringify(source)) as Recipe
+  next.name = `阿斯特拉${source.part}`
+  next.scroll = { used: 0, total: 0, stats: {} }
+  next.star = { count: 0, fixed: null }
+  next.flame = { lines: [], manual: null, bossReward: false }
+  delete next.cubes
+  return next
+}
+
+export function layerRules(
+  recipe: Pick<
+    Recipe,
+    'name' | 'part' | 'level' | 'scroll' | 'star' | 'specialRing' | 'potential' | 'additional'
+  >,
+): LayerRules {
+  // 特殊戒指（規範、永續…）：打王隨機掉的，沒有潛能、沒有卷軸格、不能衝星。
+  // 認的是 API 的 special_ring_level，不是名字 —— 之後出新的特殊戒指也不用改程式。
+  if (recipe.specialRing) {
+    return {
+      scroll: 'none',
+      star: 'none',
+      flame: 'none',
+      potential: 'none',
+      additional: 'none',
+      note: '特殊戒指是打王隨機掉的，沒有任何打造層 —— 想要更好的只能再去打王。',
+    }
+  }
   const subcategory = subcategoryOf(recipe.part, recipe.name)
-  const potential: LayerMode = subcategory && hasPotential(subcategory, 'main') ? 'edit' : 'none'
-  const additional: LayerMode =
-    subcategory && hasPotential(subcategory, 'additional') ? 'edit' : 'none'
+  /**
+   * 潛能分兩關：部位有沒有（官方潛能表）、**這個基底**有沒有（爬蟲的觀察統計）。
+   *
+   * 第二關是必要的：胸章只有 7% 的基底上得了潛能、寶石只有 6%，光看部位會叫玩家
+   * 去洗一件洗不了的裝備。統計說「樣本夠而且一件都沒有」才擋；樣本不足就不下結論。
+   * 這件身上現在就有潛能的話，什麼統計都不用看 —— 它顯然上得了。
+   */
+  const allowed = (slot: PotentialSlot, now: PotentialRank | null): LayerMode => {
+    if (!subcategory || !hasPotential(subcategory, slot)) return 'none'
+    if (now) return 'edit'
+    return canTakePotential(recipe.name, slot) === 'no' ? 'none' : 'edit'
+  }
+  const potential = allowed('main', recipe.potential.rank)
+  const additional = allowed('additional', recipe.additional.rank)
   const flame: LayerMode = canFlame(recipe.part) ? 'edit' : 'none'
+
+  // 阿斯特拉副手：價值全在潛能；卷軸、星力、星火都不能強化
+  if (recipe.name.startsWith('阿斯特拉')) {
+    return {
+      scroll: recipe.scroll.total > 0 ? 'locked' : 'none',
+      star: 'none',
+      flame: 'none',
+      potential,
+      additional,
+      note: '阿斯特拉副手的卷軸、星力、星火都不能強化；潛能與附加照樣能洗。',
+    }
+  }
 
   if (isWeaponPart(recipe.part) && FIXED_STAR_SETS.has(weaponSetFromName(recipe.name))) {
     return {
@@ -123,8 +238,14 @@ export function layerRules(recipe: Pick<Recipe, 'name' | 'part' | 'level' | 'scr
     }
   }
 
-  // 潛能、星火、星力都沒有的，就是稱號／圖騰那一類：是道具、可以換，但沒有打造層
-  const canStar = !NO_STARFORCE_PARTS.has(recipe.part) && maxStarFor(recipe.level) > 0
+  // 潛能、星火、星力都沒有的，就是稱號／圖騰那一類：是道具、可以換，但沒有打造層。
+  // 部位擋掉一批之後還有漏網的：覺醒戒指、永恆火焰戒指、GLORY小隊戒指這些「戒指」
+  // 衝不了星，但部位是可以衝的 —— 那一層靠觀察統計擋。
+  // 一樣有保險：這件身上**現在就有星**的話直接放行，不看統計。
+  const canStar =
+    !NO_STARFORCE_PARTS.has(recipe.part) &&
+    maxStarFor(recipe.level) > 0 &&
+    (recipe.star.count > 0 || canTakeStar(recipe.name) !== 'no')
   return {
     scroll: recipe.scroll.total > 0 ? 'edit' : 'none',
     star: canStar ? 'edit' : 'none',
@@ -277,6 +398,7 @@ export function recipeFromItem(item: EquipmentItem): Recipe {
     part: item.item_equipment_part,
     level: Number(baseRaw?.base_equipment_level) || 0,
     icon: item.item_icon,
+    specialRing: Number(item.special_ring_level) || undefined,
     base: layered ? base : normalizeLayer(item.item_total_option),
     scroll: { used, total: used + (Number(item.scroll_upgradeable_count) || 0), stats: etc },
     star: { count: Number(item.starforce) || 0, fixed: star },
@@ -307,6 +429,13 @@ export interface ItemBase {
   base: ItemOption
   scrollSlots: number
   icon?: string
+  /** 爬蟲觀察到幾件 */
+  seen?: number
+  /** 其中幾件身上帶著主潛能／附加潛能 —— 「這個底上不上得了潛能」就是靠這兩個數字 */
+  seenPot?: number
+  seenAdd?: number
+  /** 其中幾件衝過星（星數 > 0）—— 「這個底衝不衝得了星」靠這個 */
+  seenStar?: number
 }
 
 /** 從基底庫挑一件：各層全空，從零開始做 */

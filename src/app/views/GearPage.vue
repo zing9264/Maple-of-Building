@@ -23,12 +23,30 @@ import { draggingFamiliar } from '../composables/useFamiliarDrag'
 import { resonanceAttack } from '../core/soul'
 import type { AppItem } from '../core/inventory'
 import { RANK_LABEL, formatPercent, formatPower, rankOf, totalSummary } from '../core/itemView'
-import { GRID_ROWS, fitsSlot, slotLabel, type GridCell } from '../core/slots'
+import {
+  GRID_ROWS,
+  OVERALL_BLOCKED_SLOT,
+  OVERALL_PART,
+  OVERALL_SLOT,
+  fitsSlot,
+  slotLabel,
+  type GridCell,
+} from '../core/slots'
 import { SET_IDS, useGameStore, type SetId } from '../stores/game'
 import { useColumns } from '../composables/useColumns'
 import { localPoint, localRect, localViewport } from '../composables/useUiScale'
-import { basesFor } from '../core/bases'
-import type { ItemBase } from '../core/recipe'
+import { BASES, basesFor } from '../core/bases'
+import {
+  buildItem,
+  recipeFromBase,
+  recipeFromItem,
+  toAstra,
+  toFortune,
+  type ItemBase,
+} from '../core/recipe'
+import CubeDialog from '../components/CubeDialog.vue'
+import SpecEfficiency from '../components/SpecEfficiency.vue'
+import { SECONDARY_PARTS } from '@/building/data/equipSlots'
 import { useCraftStore } from '../stores/craft'
 
 const game = useGameStore()
@@ -48,8 +66,19 @@ const selectedSlot = ref('')
 
 const itemsById = computed(() => new Map((record.value?.items ?? []).map((i) => [i.id, i])))
 const currentMap = computed(() => record.value?.sets[viewing.value] ?? {})
+/**
+ * 穿了套服，褲子那一格就被佔走了 —— 格子要說出來，不要看起來只是空的。
+ * 舊的 SET 裡可能兩件都還掛著（換裝規則是後來才加的），所以這裡也擋一次：
+ * **畫面要跟戰鬥力算的是同一套**，不能格子上畫著褲子、數字卻沒算它。
+ */
+const blockedBy = (slot: string): string => {
+  if (slot !== OVERALL_BLOCKED_SLOT) return ''
+  const top = itemsById.value.get(currentMap.value[OVERALL_SLOT] ?? '')
+  return top?.api.item_equipment_part === OVERALL_PART ? top.api.item_name : ''
+}
+
 const itemAt = (slot: string): AppItem | null =>
-  itemsById.value.get(currentMap.value[slot] ?? '') ?? null
+  blockedBy(slot) ? null : (itemsById.value.get(currentMap.value[slot] ?? '') ?? null)
 
 // VIP 羈絆格沒開就不顯示（留空位，排版不跳）
 const cells = computed(() =>
@@ -295,6 +324,42 @@ function savePrice(): void {
   menu.value = null
 }
 
+// ── 右鍵選單的轉換：都是「產生一件新道具」，之後照常比較 ──
+
+/** 正在用方塊的那件 */
+const cubeItem = ref<AppItem | null>(null)
+
+const isEventItem = (item: AppItem): boolean => game.isEventName(item.api.item_name)
+
+/** 創世武器 → 同一種武器的命運基底；不是創世的、或基底庫沒有那種命運武器＝null */
+function fortuneBaseFor(item: AppItem): ItemBase | null {
+  if (!item.api.item_name.startsWith('創世')) return null
+  return (
+    BASES.find(
+      (base) => base.part === item.api.item_equipment_part && base.name.startsWith('命運'),
+    ) ?? null
+  )
+}
+
+function saveConverted(item: AppItem, recipe: ReturnType<typeof recipeFromItem>): void {
+  const api = buildItem(recipe, craft.jobCategory, item.api.item_equipment_slot)
+  game.upsertMade(null, api, recipe, undefined)
+}
+
+function makeFortune(item: AppItem): void {
+  const base = fortuneBaseFor(item)
+  if (!base) return
+  const source = item.recipe ?? recipeFromItem(item.api)
+  saveConverted(item, toFortune(source, recipeFromBase(base)))
+}
+
+const canAstra = (item: AppItem): boolean =>
+  SECONDARY_PARTS.has(item.api.item_equipment_part) && !item.api.item_name.startsWith('阿斯特拉')
+
+function makeAstra(item: AppItem): void {
+  saveConverted(item, toAstra(item.recipe ?? recipeFromItem(item.api)))
+}
+
 const closeMenu = (): void => {
   menu.value = null
 }
@@ -420,8 +485,34 @@ const STAT_NAMES: Record<string, string> = {
   critDamage: '爆擊傷害%',
 }
 
+// ── 稱號格：跟萌獸、寵物同一套，點格子下面列候選 ──
+const TITLE_SLOT = 'title'
+const viewingTitle = computed(() => game.titleFor(viewing.value))
+const titleChanged = computed(
+  () => (viewingTitle.value?.title_name ?? '') !== (record.value?.sources.title?.title_name ?? ''),
+)
+const titleRows = computed(() => {
+  const setId = viewing.value
+  const base = columns.sets.value[setId]?.power ?? 0
+  const rows = game.titleChoices.map(({ owner, title }) => {
+    const next = columns.powerIfTitle(setId, owner)
+    return {
+      owner,
+      title,
+      here: viewingTitle.value?.title_name === title.title_name,
+      mine: owner === record.value?.name,
+      delta: next !== null && base ? next / base - 1 : 0,
+      lines: String(title.title_description ?? '')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => /[+＋]\s*\d/.test(line)),
+    }
+  })
+  return rows.sort((a, b) => b.delta - a.delta)
+})
+
 function titleCard(): Omit<InfoCard, 'x' | 'y'> | null {
-  const title = record.value?.sources.title
+  const title = viewingTitle.value
   if (!title) return { name: '稱號', sub: '沒穿', lines: [] }
   // 只有帶「+數字」的行才是效果，其餘是說明文字
   const lines = String(title.title_description ?? '')
@@ -529,6 +620,9 @@ function onInfo(card: Omit<InfoCard, 'x' | 'y'> | null, event: MouseEvent): void
   <div v-else class="gear" @click="closeMenu">
     <div class="gear-left">
       <CompareTable :viewing="viewing" @view="viewing = $event" />
+
+      <!-- 規格效率表：挑詞用的換算 -->
+      <SpecEfficiency :set-id="viewing" />
 
       <!-- 生效中的套裝 -->
       <section class="card sets">
@@ -679,6 +773,7 @@ function onInfo(card: Omit<InfoCard, 'x' | 'y'> | null, event: MouseEvent): void
               v-else-if="cell.kind === 'equip'"
               :item="itemAt(cell.slot)"
               :label="cell.label"
+              :blocked-by="blockedBy(cell.slot)"
               :slots="slots"
               :selected="selectedSlot === cell.slot"
               :readonly="cell.readonly"
@@ -693,12 +788,14 @@ function onInfo(card: Omit<InfoCard, 'x' | 'y'> | null, event: MouseEvent): void
 
             <div
               v-else-if="cell.kind === 'title'"
-              class="grid-special"
+              class="grid-special grid-special--open"
+              :class="{ on: selectedSlot === TITLE_SLOT, changed: titleChanged }"
               @mouseenter="onInfo(titleCard(), $event)"
               @mouseleave="info = null"
+              @click.stop="((info = null), (selectedSlot = TITLE_SLOT))"
             >
               <span>稱號</span>
-              <small>{{ record.sources.title?.title_name ?? '沒穿' }}</small>
+              <small>{{ viewingTitle?.title_name ?? '沒戴' }}</small>
             </div>
             <div
               v-else-if="cell.kind === 'familiar'"
@@ -762,8 +859,8 @@ function onInfo(card: Omit<InfoCard, 'x' | 'y'> | null, event: MouseEvent): void
         </p>
         <p class="hint">
           <b>SET1 每次同步會重設成身上那套；SET2／3 是你的。</b>
-          沒換過的格子指的就是身上那件，重新同步會跟著更新。萌獸、稱號、寵物是角色層級的，不隨 SET
-          切換。
+          沒換過的格子指的就是身上那件，重新同步會跟著更新。萌獸、寵物、稱號每組 SET
+          各記各的；靈魂武器是角色層級的，不隨 SET 切換。
         </p>
       </section>
 
@@ -772,16 +869,20 @@ function onInfo(card: Omit<InfoCard, 'x' | 'y'> | null, event: MouseEvent): void
         <div class="row">
           <h3 class="card-title gear-title">物品欄</h3>
           <span v-if="selectedSlot" class="tag tag--accent">{{
-            isFamSlot(selectedSlot)
-              ? FAM_SLOT_LABEL[selectedSlot]
-              : isPetSlot(selectedSlot)
-                ? PET_SLOT_LABEL[selectedSlot]
-                : slotLabel(selectedSlot)
+            selectedSlot === TITLE_SLOT
+              ? '稱號'
+              : isFamSlot(selectedSlot)
+                ? FAM_SLOT_LABEL[selectedSlot]
+                : isPetSlot(selectedSlot)
+                  ? PET_SLOT_LABEL[selectedSlot]
+                  : slotLabel(selectedSlot)
           }}</span>
           <span class="hint gear-inline">跟著上面選的格子走</span>
           <span class="grow"></span>
           <button
-            v-for="tab in isFamSlot(selectedSlot) || isPetSlot(selectedSlot)
+            v-for="tab in isFamSlot(selectedSlot) ||
+            isPetSlot(selectedSlot) ||
+            selectedSlot === TITLE_SLOT
               ? []
               : ([
                   { id: 'all', label: '全部' },
@@ -801,6 +902,45 @@ function onInfo(card: Omit<InfoCard, 'x' | 'y'> | null, event: MouseEvent): void
         </div>
 
         <p v-if="!selectedSlot" class="empty">先點上面一個格子，這裡會列出能放進去的道具。</p>
+
+        <!-- 稱號格：列每隻同步過的角色身上的稱號 -->
+        <div v-else-if="selectedSlot === TITLE_SLOT" class="titles">
+          <div
+            v-for="row in titleRows"
+            :key="row.title.title_name"
+            class="title-row"
+            :class="{ here: row.here }"
+          >
+            <div>
+              <b>{{ row.title.title_name }}</b>
+              <span v-if="row.mine" class="tag">身上</span>
+              <span v-else class="tag">{{ row.owner }} 的</span>
+              <span v-if="row.here" class="tag tag--accent">在這一組</span>
+              <div class="hint">{{ row.lines.join('　') || '（沒有數值）' }}</div>
+            </div>
+            <b class="num" :class="{ bad: row.delta < 0 }">{{
+              Math.abs(row.delta) < 0.00005 ? '' : formatPercent(row.delta, 2)
+            }}</b>
+            <button
+              v-if="!row.here"
+              type="button"
+              class="btn btn--sm"
+              @click="game.setTitle(viewing, row.mine ? undefined : row.owner)"
+            >
+              戴這個
+            </button>
+          </div>
+          <div class="row">
+            <span class="grow"></span>
+            <button type="button" class="btn btn--sm" @click="game.setTitle(viewing, '')">
+              這一組不戴稱號
+            </button>
+          </div>
+          <p class="hint">
+            稱號是道具、可以換，但沒有打造要素。候選是每隻同步過的角色身上的那個；差值是跟這一組 SET
+            現在比。 有期限的稱號過期就不算。
+          </p>
+        </div>
 
         <!-- 萌獸格：列萌獸，不是裝備 -->
         <FamiliarInventory
@@ -917,6 +1057,7 @@ function onInfo(card: Omit<InfoCard, 'x' | 'y'> | null, event: MouseEvent): void
             invTab !== 'base' &&
             invTab !== 'others' &&
             !isFamSlot(selectedSlot) &&
+            selectedSlot !== TITLE_SLOT &&
             !isPetSlot(selectedSlot)
           "
           class="hint"
@@ -929,6 +1070,7 @@ function onInfo(card: Omit<InfoCard, 'x' | 'y'> | null, event: MouseEvent): void
 
     <!-- 萌獸與靈魂的製作台 -->
     <SoulBench v-if="bench === 'soul'" @close="bench = null" />
+    <CubeDialog v-if="cubeItem" :item="cubeItem" :set-id="viewing" @close="cubeItem = null" />
 
     <!-- 稱號／萌獸／寵物的懸停卡 -->
     <div v-if="info" class="pop tip" :style="{ left: `${info.x}px`, top: `${info.y}px` }">
@@ -1029,7 +1171,37 @@ function onInfo(card: Omit<InfoCard, 'x' | 'y'> | null, event: MouseEvent): void
         {{ menu.item.locked ? '複製一份來改' : '修改這件' }}
       </button>
       <div class="menu-sep"></div>
-      <button type="button" class="menu-item" disabled>使用方塊</button>
+      <button
+        type="button"
+        class="menu-item"
+        :disabled="isEventItem(menu.item)"
+        @click="run(() => menu?.kind === 'item' && (cubeItem = menu.item))"
+      >
+        使用方塊…
+      </button>
+      <button
+        type="button"
+        class="menu-item"
+        :disabled="!fortuneBaseFor(menu.item)"
+        @click="run(() => menu?.kind === 'item' && makeFortune(menu.item))"
+      >
+        建立命運武器
+      </button>
+      <button
+        type="button"
+        class="menu-item"
+        :disabled="!canAstra(menu.item)"
+        @click="run(() => menu?.kind === 'item' && makeAstra(menu.item))"
+      >
+        打造成阿斯特拉
+      </button>
+      <button
+        type="button"
+        class="menu-item"
+        @click="run(() => menu?.kind === 'item' && game.toggleEventLock(menu.item.id))"
+      >
+        {{ isEventItem(menu.item) ? '取消「不可改造」' : '標記為不可改造（活動裝）' }}
+      </button>
       <div class="menu-sep"></div>
       <button
         type="button"
@@ -1051,7 +1223,10 @@ function onInfo(card: Omit<InfoCard, 'x' | 'y'> | null, event: MouseEvent): void
         <template v-if="menu.item.locked"
           >身上的那件是比對的基準，不能改也不能刪；「複製一份來改」會另存成你自己的一件。</template
         >
-        <template v-else>「使用方塊」還沒做 —— 機率資料還沒抓齊。</template>
+        <template v-else-if="isEventItem(menu.item)"
+          >活動裝：數值固定，製作台每一層都鎖住；可以換上換下、跟別的比。</template
+        >
+        <template v-else>劃掉的是這件用不了的（命運只能從創世武器轉、阿斯特拉只對副手）。</template>
       </div>
     </div>
 
@@ -1670,5 +1845,25 @@ function onInfo(card: Omit<InfoCard, 'x' | 'y'> | null, event: MouseEvent): void
 .price-row {
   padding: 4px 6px;
   gap: 6px;
+}
+.titles {
+  display: grid;
+  gap: 4px;
+}
+
+.title-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+}
+
+.title-row.here {
+  border-color: var(--accent-color);
+  background: rgba(127, 183, 236, 0.16);
 }
 </style>

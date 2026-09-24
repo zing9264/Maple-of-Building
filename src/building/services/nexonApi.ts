@@ -201,6 +201,11 @@ export interface EquipmentItem {
   additional_potential_option_1: string | null
   additional_potential_option_2: string | null
   additional_potential_option_3: string | null
+  /**
+   * 特殊戒指（規範、永續…）的技能等級。有值就代表這是打王掉的特殊戒指 ——
+   * 它沒有潛能、沒有卷軸格、不能衝星，要更好的只能再去打王碰運氣。
+   */
+  special_ring_level?: number
   soul_name: string | null
   soul_option: string | null
   /** 靈魂武器的烙印（「全屬性 +4%」）。跟寶珠效果 soul_option 是兩回事，可以同時存在 */
@@ -457,6 +462,10 @@ export async function fetchCharacter(
       item_equipment_preset_1?: EquipmentItem[]
       item_equipment_preset_2?: EquipmentItem[]
       item_equipment_preset_3?: EquipmentItem[]
+      /** 龍魔導士的龍裝：跟 item_equipment 同一個結構，但官方放在另一個欄位 */
+      dragon_equipment?: EquipmentItem[]
+      /** 機械師的機械裝：同上 */
+      mechanic_equipment?: EquipmentItem[]
     }>('/character/item-equipment', q)
     await sleep(THROTTLE_MS)
 
@@ -535,7 +544,7 @@ export async function fetchCharacter(
       ocid,
       basic,
       stat,
-      equipment: equipmentRes.item_equipment ?? [],
+      equipment: wornEquipment(equipmentRes),
       setEffects: setRes.set_effect ?? [],
       pets: normalizePets(petRes),
       symbols: symbolRes.symbol ?? [],
@@ -568,6 +577,27 @@ export async function fetchCharacter(
       responses,
     }
   }
+}
+
+/**
+ * 身上實際穿著的裝備＝一般裝備 ＋ 龍裝 ＋ 機械裝。
+ *
+ * 龍魔導士的龍裝與機械師的機械裝是**真的裝備格**（有數值、進戰鬥力），官方只是把它們
+ * 放在 /character/item-equipment 的另外兩個欄位。它們不跟著 preset 切換、永遠穿著，
+ * 所以直接併進「身上」那一份 —— 併進來之後物品欄、格子、戰鬥力全部自動吃得到，
+ * 不用每一層各接一次。格子表上沒有它們的位置，會出現在「時裝・其他」的
+ * 「格子上沒有位置的部位」，不會被默默吃掉。
+ */
+export function wornEquipment(res: {
+  item_equipment?: EquipmentItem[]
+  dragon_equipment?: EquipmentItem[]
+  mechanic_equipment?: EquipmentItem[]
+}): EquipmentItem[] {
+  return [
+    ...(res.item_equipment ?? []),
+    ...(res.dragon_equipment ?? []),
+    ...(res.mechanic_equipment ?? []),
+  ]
 }
 
 interface CashEquipmentResponse {

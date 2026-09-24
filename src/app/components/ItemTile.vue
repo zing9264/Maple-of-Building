@@ -24,6 +24,8 @@ const props = defineProps<{
   draggable?: boolean
   /** 左上的來源標記（鎖／P2）。物品欄要，裝備格上全是同一個標記就只是雜訊 */
   origin?: boolean
+  /** 這一格被別的道具佔走了（套服佔掉褲子那一格）—— 空著跟被佔走是兩回事 */
+  blockedBy?: string
 }>()
 
 const marks = computed<{ main: ItemMarks; bonus: ItemMarks } | null>(() => {
@@ -50,6 +52,7 @@ const priceText = computed(() => {
       'tile--selected': selected,
       'tile--equipped': equipped,
       'tile--readonly': readonly,
+      'tile--blocked': !item && !!blockedBy,
     }"
     :draggable="draggable && !!item"
   >
@@ -63,7 +66,8 @@ const priceText = computed(() => {
             v-for="(line, i) in row.lines"
             :key="i"
             class="tile-seg"
-            :class="[row.rank ? `rank-${row.rank}` : '', { hollow: !line.useful }]"
+            :class="[line.rank ? `rank-${line.rank}` : '', { hollow: !line.useful }]"
+            :title="`${line.text}${line.guessed ? '（查不到這條的階級，用整件的）' : ''}`"
           ></span>
         </span>
       </span>
@@ -95,6 +99,13 @@ const priceText = computed(() => {
         >{{ delta }}</span
       >
     </template>
+    <span
+      v-else-if="blockedBy"
+      class="tile-label tile-blocked"
+      :title="`${blockedBy} 佔掉了這一格`"
+    >
+      {{ blockedBy }}
+    </span>
     <span v-else class="tile-label">{{ label }}</span>
   </div>
 </template>
@@ -116,6 +127,18 @@ const priceText = computed(() => {
 
 .tile:hover {
   border-color: rgba(127, 183, 236, 0.7);
+}
+
+.tile--blocked {
+  border-style: solid;
+  opacity: 0.55;
+}
+
+.tile-blocked {
+  font-size: 10px;
+  line-height: 1.15;
+  text-align: center;
+  color: var(--muted-color);
 }
 
 .tile--empty {

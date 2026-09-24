@@ -81,6 +81,16 @@ export interface CharacterRecord {
    * since 是第一次撈到這份內容的時間，一樣就表示官方那邊還沒更新。
    */
   dataStamp?: { hash: string; since: string }
+  /**
+   * 玩家標記「不可改造」的活動裝，記道具名稱 —— 同步來的道具每次同步都換一個 id，
+   * 記名稱重新同步後標記才還在。
+   */
+  eventNames?: string[]
+  /**
+   * 三組 SET 各戴誰的稱號：角色名（自己＝自己的名字）；空字串＝不戴。沒設定＝身上那個。
+   * 稱號是道具、可以換，但沒有打造要素 —— 候選就是同步過的每一隻角色身上的稱號。
+   */
+  titleSets?: Partial<Record<SetId, string>>
   calibration: Calibration
   /**
    * 這隻角色留著的每一份快照。正在用的那一份內容攤在上面這些欄位，
@@ -382,7 +392,7 @@ export const useGameStore = defineStore('app.game', () => {
   function equip(setId: SetId, slot: string, itemId: string): void {
     const record = active.value
     if (!record) return
-    record.sets[setId] = assignSlot(record.sets[setId], slot, itemId)
+    record.sets[setId] = assignSlot(record.sets[setId], slot, itemId, record.items)
   }
 
   function unequip(setId: SetId, slot: string): void {
@@ -410,6 +420,13 @@ export const useGameStore = defineStore('app.game', () => {
             record.presetMaps[record.presetNo] ?? {},
             record.presetMaps[source] ?? {},
           )
+  }
+
+  /** 整組換掉（規劃頁「載入 SET」）。萌獸、寵物不動 */
+  function replaceSet(setId: SetId, map: SlotMap): void {
+    const record = active.value
+    if (!record) return
+    record.sets[setId] = { ...map }
   }
 
   function clearSet(setId: SetId): void {
@@ -525,6 +542,59 @@ export const useGameStore = defineStore('app.game', () => {
    * 製作台存檔：有 id 就是改那一件，沒有就是多一件。
    * 鎖定的道具不會走到這裡（製作台會把它當成新的一件存）。
    */
+  // ── 稱號：每組 SET 各一個，候選是每隻同步過的角色身上那個 ──
+
+  /** 所有看得到的稱號（同一個名字只列一次） */
+  const titleChoices = computed(() => {
+    const seen = new Set<string>()
+    const out: Array<{ owner: string; title: NonNullable<CharacterRecord['sources']['title']> }> =
+      []
+    const own = active.value
+    const order = own ? [own, ...Object.values(characters.value).filter((c) => c !== own)] : []
+    for (const record of order) {
+      const title = record.sources.title
+      if (!title?.title_name || seen.has(title.title_name)) continue
+      seen.add(title.title_name)
+      out.push({ owner: record.name, title })
+    }
+    return out
+  })
+
+  /** 這一組戴的稱號；undefined＝跟身上一樣 */
+  function titleFor(setId: SetId | 'worn') {
+    const record = active.value
+    if (!record) return null
+    if (setId === 'worn') return record.sources.title ?? null
+    const owner = record.titleSets?.[setId]
+    if (owner === undefined) return record.sources.title ?? null
+    if (owner === '') return null
+    return characters.value[owner]?.sources.title ?? null
+  }
+
+  function setTitle(setId: SetId, owner: string | undefined): void {
+    const record = active.value
+    if (!record) return
+    const next = { ...(record.titleSets ?? {}) }
+    if (owner === undefined) delete next[setId]
+    else next[setId] = owner
+    record.titleSets = next
+  }
+
+  /** 這個名字的道具是不是被標成活動裝（不可改造） */
+  function isEventName(name: string): boolean {
+    return active.value?.eventNames?.includes(name) ?? false
+  }
+
+  function toggleEventLock(itemId: string): void {
+    const record = active.value
+    const name = record?.items.find((item) => item.id === itemId)?.api.item_name
+    if (!record || !name) return
+    const names = new Set(record.eventNames ?? [])
+    if (names.has(name)) names.delete(name)
+    else names.add(name)
+    record.eventNames = [...names]
+  }
+
   function upsertMade(
     itemId: string | null,
     api: AppItem['api'],
@@ -677,6 +747,12 @@ export const useGameStore = defineStore('app.game', () => {
     adoptItem,
     removeItem,
     upsertMade,
+    isEventName,
+    toggleEventLock,
+    replaceSet,
+    titleChoices,
+    titleFor,
+    setTitle,
     setPrice,
     familiarItems,
     familiarWorn,

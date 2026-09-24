@@ -22,6 +22,8 @@ export interface FamiliarItem {
   /** API 的羈絆分類（爆擊機率、BOSS怪物傷害…），只用來認 */
   category?: string
   lines: FamiliarLine[]
+  /** 市場看到的價格（跟裝備的市價同一個格式：楓幣以「億」計，現金以「元」計） */
+  price?: { amount: number; unit: 'meso' | 'cash' }
 }
 
 export const FAM_SUMMON = 'summon'

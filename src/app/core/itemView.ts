@@ -3,6 +3,13 @@
 import { parseOption, type StatKey } from '@/building/core/optionParser'
 import type { StatSlots } from '@/building/core/powerDelta'
 import type { EquipmentItem, ItemOption } from '@/building/services/nexonApi'
+import { subcategoryOf } from '@/building/data/partSubcategory'
+import {
+  POTENTIAL_RANKS,
+  potentialLines,
+  type PotentialRank,
+  type PotentialSlot,
+} from '@/building/data/potentials'
 
 export type RankKey = 'legendary' | 'unique' | 'epic' | 'rare'
 
@@ -47,6 +54,34 @@ export function isUsefulLine(line: string, slots: StatSlots): boolean {
 export interface LineMark {
   text: string
   useful: boolean
+  /** 這一條詞自己的階級（傳說裝的三條不見得都是傳說階）；查不到就是整件的 */
+  rank: RankKey | null
+  /** 查不到、用整件的階級代替 —— 偵錯頁列出來 */
+  guessed: boolean
+}
+
+/**
+ * 反查一條詞的階級：先看整件那一階的詞庫有沒有這條，沒有再看低一階。
+ * 比對用完整字串（「INT +13%」），所以 % 與固定值不會互撞。
+ */
+export function lineRank(
+  text: string,
+  item: EquipmentItem,
+  slot: PotentialSlot,
+  itemRank: RankKey | null,
+): { rank: RankKey | null; guessed: boolean } {
+  const subcategory = subcategoryOf(item.item_equipment_part, item.item_name)
+  const level =
+    Number((item.item_base_option as { base_equipment_level?: number })?.base_equipment_level) || 0
+  if (!subcategory || !itemRank || !level) return { rank: itemRank, guessed: true }
+  const index = POTENTIAL_RANKS.indexOf(itemRank as PotentialRank)
+  for (const rank of [POTENTIAL_RANKS[index], POTENTIAL_RANKS[index - 1]]) {
+    if (!rank) continue
+    if (potentialLines(subcategory, level, rank, slot).some((line) => line.text === text)) {
+      return { rank: rank as RankKey, guessed: false }
+    }
+  }
+  return { rank: itemRank, guessed: true }
 }
 
 export interface ItemMarks {
@@ -61,26 +96,36 @@ const lines = (values: Array<string | null>): string[] =>
  * 格子右上那兩排磁條要的資料：上排潛能、下排附加，每排最多三段。
  * 實心＝對戰鬥力有用的詞，空心＝雜項。
  *
- * 目前三段用的是**整件**的階級。傳說裝的三條不見得都是傳說階（會出現低一階的），
- * 那要靠「詞條文字 → 階級」的反查，還沒做 —— 做好之後只要改這裡。
+ * 每一段是**那一條詞自己的階級**：傳說裝的三條可以是「罕見・傳說・傳說」，
+ * 洗方塊在賭的就是這個。查不到的那段用整件的階級（guessed）。
  */
 export function potentialMarks(item: EquipmentItem, slots: StatSlots): ItemMarks {
+  const rank = rankOf(item.potential_option_grade)
   return {
-    rank: rankOf(item.potential_option_grade),
+    rank,
     lines: lines([item.potential_option_1, item.potential_option_2, item.potential_option_3]).map(
-      (text) => ({ text, useful: isUsefulLine(text, slots) }),
+      (text) => ({
+        text,
+        useful: isUsefulLine(text, slots),
+        ...lineRank(text, item, 'main', rank),
+      }),
     ),
   }
 }
 
 export function additionalMarks(item: EquipmentItem, slots: StatSlots): ItemMarks {
+  const rank = rankOf(item.additional_potential_option_grade)
   return {
-    rank: rankOf(item.additional_potential_option_grade),
+    rank,
     lines: lines([
       item.additional_potential_option_1,
       item.additional_potential_option_2,
       item.additional_potential_option_3,
-    ]).map((text) => ({ text, useful: isUsefulLine(text, slots) })),
+    ]).map((text) => ({
+      text,
+      useful: isUsefulLine(text, slots),
+      ...lineRank(text, item, 'additional', rank),
+    })),
   }
 }
 

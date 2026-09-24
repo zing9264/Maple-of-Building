@@ -178,6 +178,12 @@ export function potentialLines(
   itemLevel: number,
   rank: PotentialRank,
   slot: PotentialSlot = 'main',
+  /**
+   * 連「型錄上有、實際抽不到」的也一起列（potentialExclusions.ts）。
+   * 機率計算要用這個：那張排除清單不分階級，會誤砍掉低一階真的抽得到的詞
+   * （套服罕見的反射傷害就是這樣被砍掉的，台服官方公告有列 9.52%）。
+   */
+  includeUnavailable = false,
 ): PotentialLine[] {
   const equip = BY_SUBCATEGORY.get(subcategory)
   if (!equip) return []
@@ -185,7 +191,9 @@ export function potentialLines(
   const lines: PotentialLine[] = []
   const seen = new Set<string>()
   // 型錄上有、方塊實際抽不到的，見 potentialExclusions.ts
-  const unavailable = new Set(UNAVAILABLE_LINES[slot][subcategory] ?? [])
+  const unavailable = includeUnavailable
+    ? new Set<string>()
+    : new Set(UNAVAILABLE_LINES[slot][subcategory] ?? [])
 
   for (const [name, def] of Object.entries(OPTIONS)) {
     // 同一條詞條在同一階級可能有多條規則（無視傷害 20% 與 40% 是兩條），
