@@ -213,6 +213,34 @@ const BASE_SET_TIERS: Record<string, readonly SetTier[]> = {
       percent: { ignoreDefense: 10 },
     },
   ],
+  // 光輝Boss套裝：五件全是飾品（戒指 根源的耳語／墜飾 死亡之誓／勳章 不朽的遺產／
+  // 戒指 恍惚的惡夢／臉飾 傲慢的原罪），不分職業群。
+  //
+  // 飾品套裝的成員**觀察法抓不到** —— observeSets 只認「名稱前綴＝套裝名」的分職業套裝，
+  // 而且明確跳過飾品部位。所以這種套裝一定要手動列，漏了就完全不會生效。
+  // 效果內容取自遊戲內 tooltip，並與爬蟲快取裡 93 位有這組套裝的角色逐字對過。
+  光輝Boss套裝: [
+    {
+      count: 2,
+      flat: { allStat: 20, maxHp: 500, ...power(20) },
+      percent: { bossDamage: 15 },
+    },
+    {
+      count: 3,
+      flat: { allStat: 20, maxHp: 500, ...power(20) },
+      percent: { ignoreDefense: 15 },
+    },
+    {
+      count: 4,
+      flat: { allStat: 20, maxHp: 500, ...power(20) },
+      percent: { critDamage: 5 },
+    },
+    {
+      count: 5,
+      flat: { allStat: 20, maxHp: 500, ...power(20) },
+      percent: { bossDamage: 15 },
+    },
+  ],
   // 七曜套裝：勳章 七日怪物公園看守者 ＋ 胸章 七日的胸章，只有一階。
   // 資料來自遊戲內道具 tooltip 的套組效果欄。
   七曜套裝: [{ count: 2, percent: { ignoreDefense: 10 } }],

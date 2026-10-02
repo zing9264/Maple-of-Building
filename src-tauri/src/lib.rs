@@ -1,3 +1,5 @@
+mod update;
+
 use tauri_plugin_dialog::DialogExt;
 
 #[cfg(target_os = "windows")]
@@ -171,10 +173,7 @@ fn get_data_location(app: tauri::AppHandle) -> Result<DataLocation, String> {
 /// 會把現有的檔案搬過去。目標已經有資料時**不覆蓋**，直接報錯 ——
 /// 那多半是使用者指到另一份存檔，默默蓋掉會毀掉累積很久的東西。
 #[tauri::command]
-fn set_data_location(
-    app: tauri::AppHandle,
-    dir: Option<String>,
-) -> Result<DataLocation, String> {
+fn set_data_location(app: tauri::AppHandle, dir: Option<String>) -> Result<DataLocation, String> {
     let current = data_file_path(&app)?;
 
     let target_dir = match dir.as_deref().map(str::trim) {
@@ -237,6 +236,38 @@ async fn pick_data_dir(app: tauri::AppHandle) -> Result<Option<String>, String> 
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
+/// 讀另一個資料夾裡的存檔內容（不搬、不刪，只讀）。
+///
+/// 給「從舊版資料夾接手存檔」用：以前每次更新都是解壓到新資料夾，舊存檔留在舊的那邊。
+/// 傳資料夾或直接傳 mapledata.json 都可以。套用與寫入由前端走平常的存檔流程，
+/// 這裡不碰現有的存檔 —— 讀錯資料夾頂多是沒匯入，不會弄壞東西。
+#[tauri::command]
+fn read_save_from(app: tauri::AppHandle, path: String) -> Result<String, String> {
+    let picked = std::path::PathBuf::from(path.trim());
+    let file = if picked.is_dir() {
+        picked.join("mapledata.json")
+    } else {
+        picked
+    };
+    if !file.exists() {
+        return Err(format!(
+            "{} 裡沒有 mapledata.json。",
+            file.parent()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
+        ));
+    }
+    if let (Ok(a), Ok(b)) = (
+        file.canonicalize(),
+        data_file_path(&app).and_then(|p| p.canonicalize().map_err(|e| e.to_string())),
+    ) {
+        if a == b {
+            return Err("這就是現在正在用的存檔。請選舊版的那個資料夾。".into());
+        }
+    }
+    std::fs::read_to_string(&file).map_err(|error| format!("讀不到那份存檔：{error}"))
+}
+
 /// 讀取資料檔。檔案不存在時回傳 Ok(None)，那是全新安裝的正常狀況，不是錯誤。
 #[tauri::command]
 fn read_data_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
@@ -292,6 +323,7 @@ fn pin_webview_data_dir() {
 pub fn run() {
     #[cfg(target_os = "windows")]
     pin_webview_data_dir();
+    update::cleanup_old();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -315,7 +347,11 @@ pub fn run() {
             write_data_file,
             get_data_location,
             set_data_location,
-            pick_data_dir
+            pick_data_dir,
+            read_save_from,
+            update::check_update,
+            update::apply_update,
+            update::restart_app
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tauri application");

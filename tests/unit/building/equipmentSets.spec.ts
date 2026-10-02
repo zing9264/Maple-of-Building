@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeTiers, countSetPieces, hasSetTiers } from '@/building/data/equipmentSets'
+import { SET_TIERS, activeTiers, countSetPieces, hasSetTiers } from '@/building/data/equipmentSets'
 
 /**
  * 283 級主教「測試角色」實際穿戴的 29 件裝備（取自 API item-equipment）。
@@ -276,5 +276,46 @@ describe('其他職業的同系列裝備', () => {
     //   調節器 → 兩位角色都拿它當主武器、配航海師劍士防具，是戰士武器不是海盜
     expect(countSetPieces(['航海師調節器']).counts['航海師套裝(戰士)']).toBe(1)
     expect(countSetPieces(['神祕冥界幽靈之弓']).counts['神祕冥界套裝(弓手)']).toBe(1)
+  })
+})
+
+describe('光輝Boss套裝（飾品套裝）', () => {
+  // 飾品套裝的成員爬蟲**觀察不到** —— observeSets 只認「名稱前綴＝套裝名」的分職業套裝，
+  // 而且明確跳過飾品部位。所以這種套裝沒手動列就完全不存在：換上死亡之誓，
+  // 套裝面板連「光輝Boss套裝 1 件」都不會出現，湊到兩件也不會加那 BOSS +15%。
+  const MEMBERS = ['根源的耳語', '死亡之誓', '不朽的遺產', '恍惚的惡夢', '傲慢的原罪']
+
+  it('五件都歸到同一組', () => {
+    const { counts, unknownItems } = countSetPieces(MEMBERS)
+    expect(counts['光輝Boss套裝']).toBe(5)
+    expect(unknownItems).toEqual([])
+  })
+
+  it('一件也要數得出來 —— 沒效果，但玩家要看得到還差幾件', () => {
+    expect(countSetPieces(['死亡之誓']).counts['光輝Boss套裝']).toBe(1)
+    expect(activeTiers('光輝Boss套裝', 1)).toEqual([])
+  })
+
+  it('階層效果照遊戲內 tooltip（與爬蟲快取裡 93 位有這組的角色逐字對過）', () => {
+    const tiers = SET_TIERS['光輝Boss套裝']
+    expect(tiers.map((tier) => tier.count)).toEqual([2, 3, 4, 5])
+    // 每一階都是 全屬性 +20, 最大HP +500, 攻擊力/魔力 +20，再加各自那一條
+    for (const tier of tiers) {
+      expect(tier.flat).toMatchObject({
+        allStat: 20,
+        maxHp: 500,
+        attackPower: 20,
+        magicPower: 20,
+      })
+    }
+    expect(tiers[0].percent).toEqual({ bossDamage: 15 })
+    expect(tiers[1].percent).toEqual({ ignoreDefense: 15 })
+    expect(tiers[2].percent).toEqual({ critDamage: 5 })
+    expect(tiers[3].percent).toEqual({ bossDamage: 15 })
+  })
+
+  it('兩件就開始有效果', () => {
+    expect(activeTiers('光輝Boss套裝', 2).map((tier) => tier.count)).toEqual([2])
+    expect(activeTiers('光輝Boss套裝', 5).map((tier) => tier.count)).toEqual([2, 3, 4, 5])
   })
 })

@@ -11,6 +11,7 @@
 import { cubeById, type CostPlan, type CubeId } from './cube'
 import { achieved, scoreCostPlans, type Achieved, type ScoreContext } from './targets'
 import type { PotentialSlot } from '@/building/data/potentials'
+import { expectedHammers } from './hammer'
 import type { AppItem } from './inventory'
 import { recipeFromItem, type Recipe } from './recipe'
 import { MESO_PER_TWD, scrollCost } from './scrolls'
@@ -21,6 +22,8 @@ export interface PriceSource {
   cubeTwd: (id: string) => number | null
   /** 方塊商城單價；挑最省的洗法一律用這個，不管上面那個開關 */
   cubeUnit: (id: string) => number | null
+  /** 白金鎚子一支多少楓幣；沒填＝null（只列期望支數） */
+  hammerMeso?: () => number | null
 }
 
 /** 一個潛能孔位（主潛能／附加潛能）的查表結果與最省洗法 */
@@ -49,6 +52,8 @@ export interface SelfCost {
   scrollTwd: number
   /** 沒有價的卷軸張數 */
   unpricedScrolls: number
+  /** 白金鎚子：開了幾格、期望幾支、折台幣（沒填價＝null，不算進合計） */
+  hammer: { slots: number; mean: number; twd: number | null } | null
   /** 台幣合計（只加有價的部分） */
   twd: number
   /** 方塊還沒折台幣 —— 合計不含它，要讓人看得到 */
@@ -87,6 +92,17 @@ export function selfCost(recipe: Recipe, prices: PriceSource, ctx: ScoreContext)
     layers.length && counted ? layers.reduce((sum, layer) => sum + (layer.best.twd ?? 0), 0) : null
   const scrolls = scrollCost(recipe.scroll.picks, prices.scrollMeso)
   const scrollTwd = Math.round(scrolls.meso / MESO_PER_TWD)
+  // 自製＝從沒敲過的白板做起，所以鎚子從 0 格算
+  const hammerSlots = recipe.scroll.hammer ?? 0
+  const hammerMean = expectedHammers(hammerSlots)
+  const hammerUnit = prices.hammerMeso?.() ?? null
+  const hammer = hammerSlots
+    ? {
+        slots: hammerSlots,
+        mean: hammerMean,
+        twd: hammerUnit === null ? null : Math.round((hammerMean * hammerUnit) / MESO_PER_TWD),
+      }
+    : null
   return {
     layers,
     tier: main?.tier ?? null,
@@ -95,9 +111,27 @@ export function selfCost(recipe: Recipe, prices: PriceSource, ctx: ScoreContext)
     cubeTwd,
     scrollTwd,
     unpricedScrolls: scrolls.unpriced,
-    twd: scrollTwd + (cubeTwd ?? 0),
+    hammer,
+    twd: scrollTwd + (cubeTwd ?? 0) + (hammer?.twd ?? 0),
     cubesUncounted: layers.length > 0 && cubeTwd === null,
   }
+}
+
+/**
+ * 自製期望的「全部」：主潛能＋附加潛能＋卷軸＋白金鎚，方塊一律照商城單價折台幣。
+ *
+ * 跟 SelfCost.twd 不一樣 —— 那個要看「方塊折不折台幣」的開關（規劃頁排序用）。
+ * 這個是給人看「真的全部自己做要多少」的，所以不管開關；有一種方塊沒有價＝null。
+ *
+ * 之前畫面上只加了主潛能，附加潛能那一筆（常常是最貴的）整個沒算進去。
+ */
+export function selfFullTwd(self: SelfCost): number | null {
+  let cubes = 0
+  for (const layer of self.layers) {
+    if (layer.best.twd === null) return null
+    cubes += layer.best.twd
+  }
+  return cubes + self.scrollTwd + (self.hammer?.twd ?? 0)
 }
 
 export interface SimCost {
@@ -176,8 +210,8 @@ export function valuate(
     else if (market !== null) choice = 'market'
   }
   const note =
-    choice === 'self' && self?.cubesUncounted && self.potential
-      ? `${self.potential.label} 共 ${Math.ceil(self.potential.cubes)} 顆（未折台幣）`
+    choice === 'self' && self?.cubesUncounted && self.layers.length
+      ? `方塊共 ${Math.ceil(self.layers.reduce((n, layer) => n + layer.best.cubes, 0))} 顆（未折台幣）`
       : ''
   return {
     self,

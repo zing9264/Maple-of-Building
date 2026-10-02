@@ -10,6 +10,8 @@ import { useCraftStore, type PageId } from './stores/craft'
 import { useGameStore } from './stores/game'
 import { UI_SCALES, stepUiScale, uiScale } from './composables/useUiScale'
 import PriceTable from './components/PriceTable.vue'
+import UpdateDialog from './components/UpdateDialog.vue'
+import { checkUpdate, type UpdateInfo } from './services/updater'
 import CraftPage from './views/CraftPage.vue'
 import DebugPage from './views/DebugPage.vue'
 import GearPage from './views/GearPage.vue'
@@ -40,6 +42,20 @@ function openPrices(): void {
   priceTableOpen.value = true
   manageOpen.value = false
 }
+// ── 更新：啟動時安靜地查一次，有新版就在「管理」上亮一個點 ──
+// 查不到（沒網路、被 GitHub 擋）就當沒這回事 —— 這不是玩家開程式要做的事，不能跳錯誤吵他。
+const updateOpen = ref(false)
+const updateInfo = ref<UpdateInfo | null>(null)
+function openUpdate(): void {
+  updateOpen.value = true
+  manageOpen.value = false
+}
+onMounted(() => {
+  checkUpdate()
+    .then((info) => (updateInfo.value = info))
+    .catch(() => undefined)
+})
+
 function report(): void {
   window.open(`${ISSUES_URL}?title=${encodeURIComponent(`[${pkg.version}] `)}`, '_blank')
   manageOpen.value = false
@@ -92,13 +108,17 @@ const versionLabel = `BETA v${pkg.version.split('.').slice(0, 2).join('.')}`
         :class="{ on: manageOpen }"
         @click="manageOpen = !manageOpen"
       >
-        管理 ▾
+        管理 ▾<span v-if="updateInfo?.newer" class="bar-dot" aria-label="有新版"></span>
       </button>
       <div v-if="manageOpen" class="pop menu bar-menu">
         <button type="button" class="menu-item" @click="goSync">
           存檔、API Key、匯出／匯入… <small class="muted">（同步頁）</small>
         </button>
         <button type="button" class="menu-item" @click="openPrices">價目表…</button>
+        <button type="button" class="menu-item" @click="openUpdate">
+          更新與存檔…
+          <small v-if="updateInfo?.newer" class="good">有新版 v{{ updateInfo.latest }}</small>
+        </button>
         <div class="menu-sep"></div>
         <div class="menu-note">介面縮放</div>
         <span class="bar-scale">
@@ -143,6 +163,7 @@ const versionLabel = `BETA v${pkg.version.split('.').slice(0, 2).join('.')}`
     <CraftPage v-else />
   </main>
   <PriceTable v-if="priceTableOpen" @close="priceTableOpen = false" />
+  <UpdateDialog v-if="updateOpen" :preloaded="updateInfo" @close="updateOpen = false" />
 </template>
 
 <style scoped>
@@ -158,6 +179,15 @@ const versionLabel = `BETA v${pkg.version.split('.').slice(0, 2).join('.')}`
   background: rgba(27, 37, 66, 0.92);
   border-bottom: 1px solid var(--border-soft);
   backdrop-filter: blur(8px);
+}
+
+/* 有新版的提示點 */
+.bar-dot {
+  width: 7px;
+  height: 7px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: var(--warn-color);
 }
 
 .bar-version {

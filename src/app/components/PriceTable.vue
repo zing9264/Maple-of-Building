@@ -18,6 +18,7 @@ import {
 } from '../core/scrolls'
 import { STAR_TICKETS, ticketId } from '../core/starTickets'
 import { BASES, canTakeStar, isForOtherJob } from '../core/bases'
+import { HAMMER_ID, HAMMER_MAX, expectedHammers } from '../core/hammer'
 import { baseId, usePriceStore } from '../stores/prices'
 import { useGameStore } from '../stores/game'
 import { layerRules, recipeFromItem } from '../core/recipe'
@@ -252,6 +253,42 @@ const glyph = (name: string): string => name.replace(/[（(].*$/, '').slice(0, 1
             :disabled="prices.overrides[ticketId(ticket)] === undefined"
             title="還原成預設"
             @click="prices.setPrice(ticketId(ticket), null)"
+          >
+            ↺
+          </button>
+        </div>
+      </div>
+
+      <!-- 白金鎚子 -->
+      <h4 class="pt-group">白金鎚子 <small class="muted">億楓幣／支</small></h4>
+      <p class="hint">
+        多開卷軸格用的，一件最多 5 格。成功率越敲越低（60／30／12.5／5／2.5%，玩家實測、非官方），
+        敲滿期望 {{ expectedHammers(HAMMER_MAX).toFixed(0) }} 支 —— 沒填價的話製作台只列支數。
+      </p>
+      <div class="mats">
+        <div class="mat" :class="{ on: prices.overrides[HAMMER_ID] !== undefined }">
+          <span class="mat-icon mat-icon--star">鎚</span>
+          <span class="mat-name">白金鎚子</span>
+          <span class="mat-def muted">
+            {{
+              prices.overrides[HAMMER_ID] !== undefined
+                ? formatMeso(prices.overrides[HAMMER_ID])
+                : '沒填'
+            }}
+          </span>
+          <input
+            class="input num mat-input"
+            inputmode="decimal"
+            :value="mineText(HAMMER_ID)"
+            placeholder="—"
+            @change="setMeso(HAMMER_ID, ($event.target as HTMLInputElement).value)"
+          />
+          <button
+            type="button"
+            class="mat-reset"
+            :disabled="prices.overrides[HAMMER_ID] === undefined"
+            title="清掉"
+            @click="prices.setPrice(HAMMER_ID, null)"
           >
             ↺
           </button>

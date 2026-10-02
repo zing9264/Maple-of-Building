@@ -12,9 +12,10 @@ import { RANK_LABEL, formatPercent, formatPower, group } from '../core/itemView'
 import { flameChoices, flameText, linePool, validLines } from '../core/materials'
 import { eventRules, flameOption, layerRules, starOption, withStars } from '../core/recipe'
 import { useGameStore } from '../stores/game'
-import { valuate } from '../core/valuation'
+import { selfFullTwd, valuate } from '../core/valuation'
 import { cheapestWithin, scoreContextOf } from '../core/targets'
 import { cubeBreakdown } from '../core/cube'
+import { HAMMER_ID, HAMMER_MAX, expectedHammers, nextHammerOdds } from '../core/hammer'
 import { slotLabel } from '../core/slots'
 import {
   PRICE_DATE,
@@ -276,6 +277,26 @@ function setScrollUsed(count: number): void {
   recipe.value.scroll.used = Math.max(0, Math.min(count, recipe.value.scroll.total))
 }
 
+// ── 白金鎚子：多開卷軸格 ──
+//
+// 按一下＝多開一格，最多五格。真的去敲不一定會成功（第五格只有 2.5%），但製作台是在
+// 規劃「我要做成什麼樣」，不是在賭 —— 所以直接開，支數照機率算期望，算進花費。
+const hammered = computed(() => recipe.value?.scroll.hammer ?? 0)
+
+function hammerUp(): void {
+  if (!recipe.value || hammered.value >= HAMMER_MAX) return
+  recipe.value.scroll.hammer = hammered.value + 1
+  recipe.value.scroll.total += 1
+}
+
+/** 收回一格。那一格已經點了卷軸就不能收 —— 卷軸的數值已經加進去了，收了會對不起來 */
+function hammerDown(): void {
+  if (!recipe.value || !hammered.value) return
+  if (recipe.value.scroll.used >= recipe.value.scroll.total) return
+  recipe.value.scroll.hammer = hammered.value - 1
+  recipe.value.scroll.total -= 1
+}
+
 /** 卷軸動了，星力那層要跟著重算（星力的加成吃卷軸的數值） */
 function onLayerChanged(): void {
   if (recipe.value?.star.fixed) recipe.value.star.fixed = null
@@ -347,6 +368,47 @@ const pickedScrolls = computed(() =>
   }),
 )
 
+/**
+ * 同一種卷軸、同一個骰值的合成一塊（「命運雙手武器魔力卷軸 ×15」）。
+ * 敲滿白金鎚之後一張一塊會列成八行，把下面的東西全部推走。
+ */
+const scrollGroups = computed(() => {
+  const groups: Array<{ entry: (typeof pickedScrolls.value)[number]; indices: number[] }> = []
+  pickedScrolls.value.forEach((entry, index) => {
+    const hit = groups.find(
+      (g) => g.entry.pick.id === entry.pick.id && g.entry.pick.roll === entry.pick.roll,
+    )
+    if (hit) hit.indices.push(index)
+    else groups.push({ entry, indices: [index] })
+  })
+  return groups
+})
+
+/** 整組一起改骰值 */
+function setGroupRoll(indices: readonly number[], value: string): void {
+  for (const index of indices) setRoll(index, value)
+}
+
+// ── 版面：材料盤釘在底部，上面的裝備區與結果區各自捲 ──
+//
+// 以前材料卡排在裝備卡下面，卷軸一多、成本明細一長就被推出畫面，
+// 玩家每加工一步都要往下捲去找材料。現在整頁剛好一個視窗高，誰長都推不動材料盤。
+const TRAY_KEY = 'mb2.craft.trayTall'
+const COST_KEY = 'mb2.craft.showCost'
+const flag = (key: string): boolean => {
+  try {
+    return localStorage.getItem(key) === '1'
+  } catch {
+    return false
+  }
+}
+/** 材料盤拉高（半個畫面）還是兩排 */
+const trayTall = ref(flag(TRAY_KEY))
+/** 成本明細要不要攤開。預設收著：做裝的時候看的是結論，比價的時候才看步驟 */
+const showCost = ref(flag(COST_KEY))
+watch(trayTall, (value) => localStorage.setItem(TRAY_KEY, value ? '1' : '0'))
+watch(showCost, (value) => localStorage.setItem(COST_KEY, value ? '1' : '0'))
+
 const valuation = computed(() =>
   craft.draft
     ? valuate(
@@ -355,6 +417,7 @@ const valuation = computed(() =>
           scrollMeso: (id) => prices.scrollPrice(id).meso,
           cubeTwd: (id) => prices.cubeTwd(id),
           cubeUnit: (id) => prices.cubeUnit(id),
+          hammerMeso: () => prices.mesoPrice(HAMMER_ID, null).meso,
         },
         scoreContext.value,
       )
@@ -543,7 +606,7 @@ const heldText = computed(() => {
   </div>
 
   <div v-else class="craft">
-    <section class="card">
+    <section class="card craft-top">
       <!-- 標題列 -->
       <div class="row craft-head">
         <div class="craft-icon">
@@ -580,13 +643,37 @@ const heldText = computed(() => {
             <span class="lay-name c-etc">卷軸</span>
             <span class="lay-main">
               <span class="row lay-wrap">
+                <template v-if="rules.scroll === 'edit'">
+                  <button
+                    type="button"
+                    class="btn btn--sm hammer"
+                    :disabled="hammered >= HAMMER_MAX"
+                    @click="hammerUp"
+                    @contextmenu.prevent="hammerDown"
+                  >
+                    🔨 白金鎚 {{ hammered }} / {{ HAMMER_MAX }}
+                  </button>
+                  <button
+                    v-if="hammered"
+                    type="button"
+                    class="btn btn--sm"
+                    :disabled="recipe.scroll.used >= recipe.scroll.total"
+                    aria-label="收回一格"
+                    @click="hammerDown"
+                  >
+                    −
+                  </button>
+                </template>
                 <span class="pips">
                   <button
                     v-for="n in recipe.scroll.total"
                     :key="n"
                     type="button"
                     class="pip"
-                    :class="{ on: n <= recipe.scroll.used }"
+                    :class="{
+                      on: n <= recipe.scroll.used,
+                      'pip--hammer': n > recipe.scroll.total - hammered,
+                    }"
                     :disabled="rules.scroll === 'locked'"
                     :aria-label="`用掉 ${n} 格`"
                     @click="setScrollUsed(n === recipe.scroll.used ? n - 1 : n)"
@@ -603,16 +690,31 @@ const heldText = computed(() => {
                 </button>
                 <span v-else class="tag">鎖定</span>
               </span>
+              <span v-if="hammered" class="hint lay-note">
+                白金鎚多開 {{ hammered }} 格：期望
+                <b class="num">{{ expectedHammers(hammered).toFixed(1) }}</b> 支{{
+                  valuation?.self?.hammer?.twd != null
+                    ? `（NT$ ${valuation.self.hammer.twd.toLocaleString()}）`
+                    : '（價目表沒填鎚子的價，只列支數）'
+                }}<template v-if="nextHammerOdds(hammered) !== null"
+                  >；下一格成功率 {{ (nextHammerOdds(hammered)! * 100).toFixed(1) }}%，要再
+                  {{ expectedHammers(hammered + 1, hammered).toFixed(0) }} 支</template
+                >。機率是玩家實測，不是官方公告。
+              </span>
               <span v-if="pickedScrolls.length" class="row lay-wrap">
                 <span class="muted lay-note">用了</span>
-                <span v-for="(entry, i) in pickedScrolls" :key="i" class="stat-chip">
-                  {{ entry.scroll?.name ?? `（認不得的卷軸 ${entry.pick.id}）` }}
+                <span
+                  v-for="{ entry, indices } in scrollGroups"
+                  :key="`${entry.pick.id}|${entry.pick.roll}`"
+                  class="stat-chip"
+                >
+                  {{ entry.scroll?.name ?? `（認不得的卷軸 ${entry.pick.id}）`
+                  }}<b v-if="indices.length > 1" class="num"> ×{{ indices.length }}</b>
                   <select
                     v-if="entry.options.length > 1"
                     class="roll-select num"
                     :value="entry.pick.roll"
-                    title="實際骰到多少"
-                    @change="setRoll(i, ($event.target as HTMLSelectElement).value)"
+                    @change="setGroupRoll(indices, ($event.target as HTMLSelectElement).value)"
                   >
                     <option v-for="[value, p] in entry.options" :key="value" :value="value">
                       +{{ value }}（{{ p }}%）
@@ -622,8 +724,8 @@ const heldText = computed(() => {
                     v-if="rules.scroll === 'edit'"
                     type="button"
                     class="stat-x"
-                    aria-label="拿掉這張"
-                    @click="unuseScroll(i)"
+                    aria-label="拿掉一張"
+                    @click="unuseScroll(indices[indices.length - 1])"
                   >
                     ×
                   </button>
@@ -843,18 +945,24 @@ const heldText = computed(() => {
           <div v-if="valuation" class="price3">
             <div class="price3-card" :class="{ on: valuation.choice === 'self' }">
               <small class="muted">自製期望</small>
-              <b v-if="valuation.self?.potential" class="num">
+              <b v-if="valuation.self?.layers.length" class="num">
                 {{
-                  valuation.self.potential.twd !== null
-                    ? `NT$ ${(valuation.self.potential.twd + valuation.self.scrollTwd).toLocaleString()}`
-                    : cubeBreakdown(valuation.self.potential)
+                  selfFullTwd(valuation.self) !== null
+                    ? `NT$ ${selfFullTwd(valuation.self)!.toLocaleString()}`
+                    : valuation.self.layers.map((layer) => cubeBreakdown(layer.best)).join('・')
                 }}
               </b>
               <b v-else class="num">{{
-                valuation.self?.twd ? `NT$ ${valuation.self.twd}` : '—'
+                valuation.self?.twd ? `NT$ ${valuation.self.twd.toLocaleString()}` : '—'
               }}</b>
               <small class="muted">{{
-                valuation.self?.potential?.label ?? (valuation.self ? '潛能沒設定' : '')
+                valuation.self?.layers.length
+                  ? valuation.self.layers.map((layer) => layer.label).join('＋') +
+                    (valuation.self.scrollTwd ? '＋卷軸' : '') +
+                    (valuation.self.hammer ? '＋白金鎚' : '')
+                  : valuation.self
+                    ? '潛能沒設定'
+                    : ''
               }}</small>
             </div>
             <div class="price3-card">
@@ -885,7 +993,15 @@ const heldText = computed(() => {
             }}</span>
             規劃頁預設用這個價。
           </p>
-          <div class="side-rows">
+          <button type="button" class="side-fold" @click="showCost = !showCost">
+            {{ showCost ? '▾' : '▸' }} 成本明細
+            <small class="muted">方塊顆數、步驟、其他洗法</small>
+          </button>
+          <p v-if="!showCost && fastRoute" class="hint side-sub warn-text">
+            最省那條要 {{ Math.ceil(valuation!.self!.potential!.weeks) }} 週的氣息 ——
+            展開看一週內做得完的洗法。
+          </p>
+          <div v-show="showCost" class="side-rows">
             <!-- 主潛能與附加潛能各查各的表：分數 → 那一檔 → 那一檔的耗量 -->
             <template v-for="layer in valuation?.self?.layers ?? []" :key="layer.slot">
               <div class="side-row">
@@ -943,7 +1059,7 @@ const heldText = computed(() => {
               <span class="muted">星火</span><span class="muted">不算（活動免費）</span>
             </div>
           </div>
-          <p v-if="fastRoute" class="hint side-sub warn-text">
+          <p v-if="fastRoute && showCost" class="hint side-sub warn-text">
             上面那條最省，但氣息一週只有 4 次 ⇒ 要
             {{ Math.ceil(valuation!.self!.potential!.weeks) }} 週。一週內做得完的最省是「{{
               fastRoute.label
@@ -953,7 +1069,10 @@ const heldText = computed(() => {
           <p v-if="scrollSpend.unpriced" class="hint side-sub warn-text">
             {{ scrollSpend.unpriced }} 張卷軸沒有價，沒算進去 —— 在下面卷軸上按右鍵填你的價。
           </p>
-          <div v-if="(valuation?.self?.routes.length ?? 0) > 1" class="side-rows routes">
+          <div
+            v-if="showCost && (valuation?.self?.routes.length ?? 0) > 1"
+            class="side-rows routes"
+          >
             <div class="side-row routes-head">
               <span class="muted">其他洗法</span><span class="muted">比過的都列出來</span>
             </div>
@@ -972,7 +1091,7 @@ const heldText = computed(() => {
               </span>
             </div>
           </div>
-          <p class="hint side-sub">
+          <p v-show="showCost" class="hint side-sub">
             自製期望＝<b>洗到「這件裝備這一檔」最省要多少</b>。做法是先把三條詞換算成分數 （主屬
             13%＝13 分、全屬 10%＝10.5、爆傷 8%＝14、BOSS 40%＝13），查表找它達到的門檻，
             再比過幾條常見路線挑最省的（只用一種方塊、或先用閃炫洗出最強的那條擺第三排再用恢復鎖住）。
@@ -1009,8 +1128,8 @@ const heldText = computed(() => {
     </section>
 
     <!-- 材料 -->
-    <section v-if="tabs.length" class="card">
-      <div class="row">
+    <section v-if="tabs.length" class="card craft-tray" :class="{ 'craft-tray--tall': trayTall }">
+      <div class="row craft-tray-head">
         <h3 class="card-title craft-title">材料</h3>
         <span class="hint craft-sub"
           >直接拖到上面的格子；或點一下拿起來，再點要放的位置。格子裡的詞條也能互相拖來對調</span
@@ -1026,133 +1145,100 @@ const heldText = computed(() => {
         >
           {{ entry.label }}
         </button>
+        <button
+          type="button"
+          class="btn btn--sm"
+          :aria-pressed="trayTall"
+          @click="trayTall = !trayTall"
+        >
+          {{ trayTall ? '▾ 收低' : '▴ 拉高' }}
+        </button>
       </div>
 
-      <!-- 卷軸 -->
-      <template v-if="tab === 'scroll'">
-        <p v-if="scrollTargets.note" class="hint">{{ scrollTargets.note }}</p>
-        <div class="mat-scrolls">
-          <button
-            v-for="choice in shownScrolls"
-            :key="choice.scroll.id"
-            type="button"
-            class="opt opt--tall scroll-opt"
-            :class="{ 'opt--off': !!choice.blocked }"
-            :disabled="!!choice.blocked || recipe.scroll.used >= recipe.scroll.total"
-            :title="choice.blocked || '點一下用一張；右鍵設定你的價格'"
-            @click="useScroll(choice.scroll)"
-            @contextmenu.prevent.stop="openScrollPrice(choice.scroll, $event)"
-          >
-            <span>{{ choice.scroll.name }}</span>
-            <small>{{ choice.blocked || choice.effect }}</small>
-            <small class="scroll-price" :class="{ mine: choice.price.mine }">
-              <i v-if="choice.price.mine" class="dot" title="你設定的價格"></i>
-              {{ choice.price.meso !== null ? formatMeso(choice.price.meso) : '沒有價' }}
-              <template v-if="choice.scroll.rate < 1">
-                · 成功率 {{ choice.scroll.rate * 100 }}%</template
-              >
-            </small>
-          </button>
-        </div>
-        <div class="row mat-more">
-          <button
-            v-if="otherKindCount"
-            type="button"
-            class="btn btn--sm"
-            @click="showOtherKind = !showOtherKind"
-          >
-            {{
-              showOtherKind
-                ? '收起'
-                : `${attackKind === 'magic' ? '攻擊力' : '魔力'}卷軸 ${otherKindCount} 種…`
-            }}
-          </button>
-          <span class="hint craft-sub">
-            點一下用一張（{{ recipe.scroll.used }} / {{ recipe.scroll.total }} 格）。價格是
-            {{ PRICE_DATE }} 拍賣場的 7 日平均，會過時 ——
-            <b>右鍵</b>可以改成你看到的價，有小點的是你改過的。
-            主屬性、手套卷軸很便宜不列，照舊在上面「這層總共加了」手填。
-          </span>
-        </div>
-      </template>
+      <div class="craft-tray-body">
+        <!-- 卷軸 -->
+        <template v-if="tab === 'scroll'">
+          <p v-if="scrollTargets.note" class="hint">{{ scrollTargets.note }}</p>
+          <div class="mat-scrolls">
+            <button
+              v-for="choice in shownScrolls"
+              :key="choice.scroll.id"
+              type="button"
+              class="opt opt--tall scroll-opt"
+              :class="{ 'opt--off': !!choice.blocked }"
+              :disabled="!!choice.blocked || recipe.scroll.used >= recipe.scroll.total"
+              :title="choice.blocked || '點一下用一張；右鍵設定你的價格'"
+              @click="useScroll(choice.scroll)"
+              @contextmenu.prevent.stop="openScrollPrice(choice.scroll, $event)"
+            >
+              <span>{{ choice.scroll.name }}</span>
+              <small>{{ choice.blocked || choice.effect }}</small>
+              <small class="scroll-price" :class="{ mine: choice.price.mine }">
+                <i v-if="choice.price.mine" class="dot" title="你設定的價格"></i>
+                {{ choice.price.meso !== null ? formatMeso(choice.price.meso) : '沒有價' }}
+                <template v-if="choice.scroll.rate < 1">
+                  · 成功率 {{ choice.scroll.rate * 100 }}%</template
+                >
+              </small>
+            </button>
+          </div>
+          <div class="row mat-more">
+            <button
+              v-if="otherKindCount"
+              type="button"
+              class="btn btn--sm"
+              @click="showOtherKind = !showOtherKind"
+            >
+              {{
+                showOtherKind
+                  ? '收起'
+                  : `${attackKind === 'magic' ? '攻擊力' : '魔力'}卷軸 ${otherKindCount} 種…`
+              }}
+            </button>
+            <span class="hint craft-sub">
+              點一下用一張（{{ recipe.scroll.used }} / {{ recipe.scroll.total }} 格）。價格是
+              {{ PRICE_DATE }} 拍賣場的 7 日平均，會過時 ——
+              <b>右鍵</b>可以改成你看到的價，有小點的是你改過的。
+              主屬性、手套卷軸很便宜不列，照舊在上面「這層總共加了」手填。
+            </span>
+          </div>
+        </template>
 
-      <!-- 潛能／附加潛能 -->
-      <template v-if="(tab === 'main' || tab === 'additional') && pool">
-        <div class="mat-row">
-          <span class="mat-label">① 潛能等級</span>
-          <button
-            v-for="rank in RANKS"
-            :key="rank"
-            type="button"
-            class="rank-tile"
-            :class="[`rank-${rank}`, { on: pickOf(tab).rank === rank }]"
-            @click="setRank(tab, rank)"
-          >
-            {{ RANK_LABEL[rank] }}
-          </button>
-          <span class="hint craft-sub">
-            {{
-              pickOf(tab).rank
-                ? `目前是${RANK_LABEL[pickOf(tab).rank!]}`
-                : '先設定等級，下面才會列出詞條'
-            }}
-          </span>
-        </div>
+        <!-- 潛能／附加潛能 -->
+        <template v-if="(tab === 'main' || tab === 'additional') && pool">
+          <div class="mat-row">
+            <span class="mat-label">① 潛能等級</span>
+            <button
+              v-for="rank in RANKS"
+              :key="rank"
+              type="button"
+              class="rank-tile"
+              :class="[`rank-${rank}`, { on: pickOf(tab).rank === rank }]"
+              @click="setRank(tab, rank)"
+            >
+              {{ RANK_LABEL[rank] }}
+            </button>
+            <span class="hint craft-sub">
+              {{
+                pickOf(tab).rank
+                  ? `目前是${RANK_LABEL[pickOf(tab).rank!]}`
+                  : '先設定等級，下面才會列出詞條'
+              }}
+            </span>
+          </div>
 
-        <div v-if="pool.rows.length" class="mat-row mat-row--top">
-          <span class="mat-label">② 推薦詞條</span>
-          <div class="grow">
-            <div v-for="row in pool.rows" :key="row.rank" class="mat-lines">
-              <span class="mat-rank" :class="`rank-text-${row.rank}`">{{
-                RANK_LABEL[row.rank]
-              }}</span>
-              <button
-                v-for="text in row.useful"
-                :key="text"
-                type="button"
-                class="opt"
-                :class="{ on: held?.kind === 'line' && held.text === text && held.slot === tab }"
-                draggable="true"
-                @click="held = { kind: 'line', slot: tab, text, rank: row.rank }"
-                @dragstart="
-                  onDragMaterial({ kind: 'line', slot: tab, text, rank: row.rank }, $event)
-                "
-                @dragend="onDragEnd"
-              >
-                {{ text }}
-              </button>
-              <span v-if="!row.useful.length" class="muted">這一階沒有對戰鬥力有用的詞</span>
-            </div>
-            <div v-if="pool.unavailable.length" class="mat-lines">
-              <span class="mat-rank muted">洗不出</span>
-              <span v-for="label in pool.unavailable" :key="label" class="opt opt--off">{{
-                label
-              }}</span>
-            </div>
-            <div class="row mat-more">
-              <button type="button" class="btn btn--sm" @click="showOthers = !showOthers">
-                {{
-                  showOthers
-                    ? '收起'
-                    : `其餘 ${pool.rows.reduce((n, r) => n + r.others.length, 0)} 條…`
-                }}
-              </button>
-              <span class="hint craft-sub">
-                {{ RANK_LABEL[pool.rows[0].rank] }}裝的三條可以是{{
-                  pool.rows.map((r) => RANK_LABEL[r.rank]).join('階或')
-                }}階 —— 灰掉的是這個部位洗不出來的，不是還沒解鎖。
-              </span>
-            </div>
-            <template v-if="showOthers">
-              <div v-for="row in pool.rows" :key="`o-${row.rank}`" class="mat-lines">
+          <div v-if="pool.rows.length" class="mat-row mat-row--top">
+            <span class="mat-label">② 推薦詞條</span>
+            <div class="grow">
+              <div v-for="row in pool.rows" :key="row.rank" class="mat-lines">
                 <span class="mat-rank" :class="`rank-text-${row.rank}`">{{
                   RANK_LABEL[row.rank]
                 }}</span>
                 <button
-                  v-for="text in row.others"
+                  v-for="text in row.useful"
                   :key="text"
                   type="button"
-                  class="opt opt--minor"
+                  class="opt"
                   :class="{ on: held?.kind === 'line' && held.text === text && held.slot === tab }"
                   draggable="true"
                   @click="held = { kind: 'line', slot: tab, text, rank: row.rank }"
@@ -1163,113 +1249,157 @@ const heldText = computed(() => {
                 >
                   {{ text }}
                 </button>
+                <span v-if="!row.useful.length" class="muted">這一階沒有對戰鬥力有用的詞</span>
               </div>
-            </template>
-          </div>
-        </div>
-      </template>
-
-      <!-- 星火 -->
-      <template v-if="tab === 'flame'">
-        <p v-if="recipe.flame.manual" class="hint">
-          這件的星火是同步來的總數。要自己排的話，先在上面星火那列按「改成自己挑」。
-        </p>
-        <template v-else>
-          <div class="mat-row">
-            <span class="mat-label">① 階級</span>
-            <button
-              v-for="g in GRADES"
-              :key="g"
-              type="button"
-              class="grade-tile"
-              :class="{ on: flameGrade === g }"
-              @click="((flameGrade = g), (held = null))"
-            >
-              {{ g }}
-            </button>
-            <span class="hint craft-sub">預設 7 階 —— 活動免費洗到好為止，沒人在挑低階的</span>
-          </div>
-          <div class="mat-row mat-row--top">
-            <span class="mat-label">② 種類</span>
-            <div class="mat-flames grow">
-              <button
-                v-for="choice in flames"
-                :key="choice.type + choice.label"
-                type="button"
-                class="opt opt--tall"
-                :class="{
-                  'opt--off': !!choice.blocked,
-                  on: held?.kind === 'flame' && held.type === choice.type,
-                }"
-                :disabled="!!choice.blocked"
-                :draggable="!choice.blocked"
-                @dragstart="
-                  onDragMaterial(
-                    { kind: 'flame', type: choice.type, grade: flameGrade, label: choice.label },
-                    $event,
-                  )
-                "
-                @dragend="onDragEnd"
-                @click="
-                  held = {
-                    kind: 'flame',
-                    type: choice.type,
-                    grade: flameGrade,
-                    label: choice.label,
-                  }
-                "
-              >
-                <span>{{ choice.label }}</span>
-                <small :class="{ good: choice.value.endsWith('%') }">{{
-                  choice.value || choice.blocked
-                }}</small>
-              </button>
+              <div v-if="pool.unavailable.length" class="mat-lines">
+                <span class="mat-rank muted">洗不出</span>
+                <span v-for="label in pool.unavailable" :key="label" class="opt opt--off">{{
+                  label
+                }}</span>
+              </div>
+              <div class="row mat-more">
+                <button type="button" class="btn btn--sm" @click="showOthers = !showOthers">
+                  {{
+                    showOthers
+                      ? '收起'
+                      : `其餘 ${pool.rows.reduce((n, r) => n + r.others.length, 0)} 條…`
+                  }}
+                </button>
+                <span class="hint craft-sub">
+                  {{ RANK_LABEL[pool.rows[0].rank] }}裝的三條可以是{{
+                    pool.rows.map((r) => RANK_LABEL[r.rank]).join('階或')
+                  }}階 —— 灰掉的是這個部位洗不出來的，不是還沒解鎖。
+                </span>
+              </div>
+              <template v-if="showOthers">
+                <div v-for="row in pool.rows" :key="`o-${row.rank}`" class="mat-lines">
+                  <span class="mat-rank" :class="`rank-text-${row.rank}`">{{
+                    RANK_LABEL[row.rank]
+                  }}</span>
+                  <button
+                    v-for="text in row.others"
+                    :key="text"
+                    type="button"
+                    class="opt opt--minor"
+                    :class="{
+                      on: held?.kind === 'line' && held.text === text && held.slot === tab,
+                    }"
+                    draggable="true"
+                    @click="held = { kind: 'line', slot: tab, text, rank: row.rank }"
+                    @dragstart="
+                      onDragMaterial({ kind: 'line', slot: tab, text, rank: row.rank }, $event)
+                    "
+                    @dragend="onDragEnd"
+                  >
+                    {{ text }}
+                  </button>
+                </div>
+              </template>
             </div>
           </div>
-          <p class="hint">
-            百分比帶 % 而且是綠的，固定值是白的 —— 「全屬性 +4%」跟「INT
-            +77」一眼要分得出來。星火不算機率： 成本是時間不是錢，所以右邊不會多一行。
-          </p>
         </template>
-      </template>
 
-      <div
-        v-if="priceMenu"
-        class="pop menu price-pop"
-        :style="{ left: `${priceMenu.x}px`, top: `${priceMenu.y}px` }"
-        @click.stop
-      >
-        <div class="menu-note">
-          <b>{{ priceMenu.scroll.name }}</b
-          ><br />{{ priceMenuDefault }}
-        </div>
-        <div class="row price-pop-row">
-          <input
-            v-model="priceMenu.text"
-            class="input grow num"
-            inputmode="decimal"
-            placeholder="留空＝用預設價"
-            @keyup.enter="saveScrollPrice"
-          />
-          <span class="muted">億楓幣</span>
-        </div>
-        <div class="row price-pop-row">
-          <button
-            type="button"
-            class="btn btn--sm"
-            :disabled="!prices.scrollPrice(priceMenu.scroll.id).mine"
-            @click="resetScrollPrice"
-          >
-            還原預設價
-          </button>
-          <span class="grow"></span>
-          <button type="button" class="btn btn--sm" @click="priceMenu = null">取消</button>
-          <button type="button" class="btn btn--sm btn--primary" @click="saveScrollPrice">
-            確定
-          </button>
+        <!-- 星火 -->
+        <template v-if="tab === 'flame'">
+          <p v-if="recipe.flame.manual" class="hint">
+            這件的星火是同步來的總數。要自己排的話，先在上面星火那列按「改成自己挑」。
+          </p>
+          <template v-else>
+            <div class="mat-row">
+              <span class="mat-label">① 階級</span>
+              <button
+                v-for="g in GRADES"
+                :key="g"
+                type="button"
+                class="grade-tile"
+                :class="{ on: flameGrade === g }"
+                @click="((flameGrade = g), (held = null))"
+              >
+                {{ g }}
+              </button>
+              <span class="hint craft-sub">預設 7 階 —— 活動免費洗到好為止，沒人在挑低階的</span>
+            </div>
+            <div class="mat-row mat-row--top">
+              <span class="mat-label">② 種類</span>
+              <div class="mat-flames grow">
+                <button
+                  v-for="choice in flames"
+                  :key="choice.type + choice.label"
+                  type="button"
+                  class="opt opt--tall"
+                  :class="{
+                    'opt--off': !!choice.blocked,
+                    on: held?.kind === 'flame' && held.type === choice.type,
+                  }"
+                  :disabled="!!choice.blocked"
+                  :draggable="!choice.blocked"
+                  @dragstart="
+                    onDragMaterial(
+                      { kind: 'flame', type: choice.type, grade: flameGrade, label: choice.label },
+                      $event,
+                    )
+                  "
+                  @dragend="onDragEnd"
+                  @click="
+                    held = {
+                      kind: 'flame',
+                      type: choice.type,
+                      grade: flameGrade,
+                      label: choice.label,
+                    }
+                  "
+                >
+                  <span>{{ choice.label }}</span>
+                  <small :class="{ good: choice.value.endsWith('%') }">{{
+                    choice.value || choice.blocked
+                  }}</small>
+                </button>
+              </div>
+            </div>
+            <p class="hint">
+              百分比帶 % 而且是綠的，固定值是白的 —— 「全屬性 +4%」跟「INT
+              +77」一眼要分得出來。星火不算機率： 成本是時間不是錢，所以右邊不會多一行。
+            </p>
+          </template>
+        </template>
+
+        <div
+          v-if="priceMenu"
+          class="pop menu price-pop"
+          :style="{ left: `${priceMenu.x}px`, top: `${priceMenu.y}px` }"
+          @click.stop
+        >
+          <div class="menu-note">
+            <b>{{ priceMenu.scroll.name }}</b
+            ><br />{{ priceMenuDefault }}
+          </div>
+          <div class="row price-pop-row">
+            <input
+              v-model="priceMenu.text"
+              class="input grow num"
+              inputmode="decimal"
+              placeholder="留空＝用預設價"
+              @keyup.enter="saveScrollPrice"
+            />
+            <span class="muted">億楓幣</span>
+          </div>
+          <div class="row price-pop-row">
+            <button
+              type="button"
+              class="btn btn--sm"
+              :disabled="!prices.scrollPrice(priceMenu.scroll.id).mine"
+              @click="resetScrollPrice"
+            >
+              還原預設價
+            </button>
+            <span class="grow"></span>
+            <button type="button" class="btn btn--sm" @click="priceMenu = null">取消</button>
+            <button type="button" class="btn btn--sm btn--primary" @click="saveScrollPrice">
+              確定
+            </button>
+          </div>
         </div>
       </div>
-
       <div v-if="held" class="held">
         <b>手上拿著</b>
         <span>{{ heldText }}</span>
@@ -1280,10 +1410,65 @@ const heldText = computed(() => {
 </template>
 
 <style scoped>
+/*
+ * 整頁剛好一個視窗高：上面是裝備（各層｜結果，各自捲），下面是釘住的材料盤。
+ * 高度要除以介面縮放 —— vh 不吃 zoom。外層 .page 的上下留白是 14／40，
+ * 這裡把下面那 40 吃回來（margin-bottom 負的），不然底下會空一截。
+ */
 .craft {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+  height: calc(100vh / var(--ui-scale, 1) - var(--compact-toolbar-h) - 28px);
+  min-height: 420px;
+  margin-bottom: -26px;
+}
+
+.craft-top {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.craft-tray {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  /* 兩排材料卡的高度；拉高＝半個畫面 */
+  height: 232px;
+}
+
+.craft-tray--tall {
+  height: 52%;
+}
+
+.craft-tray-head {
+  flex: 0 0 auto;
+}
+
+.craft-tray-body {
+  flex: 1 1 0;
+  min-height: 0;
+  margin-top: 6px;
+  padding-right: 4px;
+  overflow-y: auto;
+}
+
+.side-fold {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  margin-top: 6px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  color: var(--text-color);
+  text-align: left;
+  cursor: pointer;
 }
 
 .craft-head {
@@ -1322,13 +1507,32 @@ const heldText = computed(() => {
 .craft-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 290px;
+  /* 列高要鎖在容器裡：預設的 auto 會跟著內容長，裡面的 overflow 就永遠不會出現 */
+  grid-template-rows: minmax(0, 1fr);
   gap: 14px;
+  flex: 1 1 0;
+  min-height: 0;
   margin-top: 10px;
 }
 
+/* 兩欄各捲各的：卷軸列得再長、成本明細攤得再開，都不會把對方或材料盤推走 */
+.craft-body > .layers,
+.craft-body > .side {
+  min-height: 0;
+  padding-right: 4px;
+  overflow-y: auto;
+}
+
 @media (max-width: 1200px) {
+  /* 窄視窗疊成一欄，改成整塊一起捲 */
   .craft-body {
-    grid-template-columns: minmax(0, 1fr);
+    display: block;
+    overflow-y: auto;
+  }
+
+  .craft-body > .layers,
+  .craft-body > .side {
+    overflow-y: visible;
   }
 }
 
@@ -1418,6 +1622,16 @@ const heldText = computed(() => {
 .pip.on {
   border: 1px solid var(--accent-color);
   background: var(--accent-color);
+}
+
+/* 白金鎚多開的格子：金色框，一眼看得出哪幾格是敲出來的 */
+.pip--hammer {
+  border-color: #e6c766;
+}
+
+.pip--hammer.on {
+  border-color: #e6c766;
+  background: #e6c766;
 }
 
 .pip:disabled {
@@ -1555,7 +1769,9 @@ const heldText = computed(() => {
   padding: 10px;
   border-radius: var(--radius-sm);
   background: rgba(40, 47, 78, 0.5);
+  /* 內容短的時候貼著上緣、不要撐滿整欄；內容長的時候最高就是這一欄，超過自己捲 */
   align-self: start;
+  max-height: 100%;
 }
 
 .side-title {

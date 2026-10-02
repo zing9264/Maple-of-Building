@@ -29,6 +29,7 @@ import { canFlame } from '@/building/data/flameParts'
 import { subcategoryOf } from '@/building/data/partSubcategory'
 import { hasPotential, type PotentialRank, type PotentialSlot } from '@/building/data/potentials'
 import { canTakePotential, canTakeStar } from './bases'
+import { HAMMER_MAX } from './hammer'
 import type { EquipmentItem, ItemOption } from '@/building/services/nexonApi'
 import { EQUIP_SLOTS, fitsSlot } from './slots'
 
@@ -57,7 +58,14 @@ export interface Recipe {
    * 所以玩家照樣可以直接改總數（同步來的裝備只有總數，拆不回是哪幾張）。
    * picks 只拿來算花了多少錢。
    */
-  scroll: { used: number; total: number; stats: NumericOption; picks?: ScrollPick[] }
+  scroll: {
+    used: number
+    total: number
+    stats: NumericOption
+    picks?: ScrollPick[]
+    /** 白金鎚子多開了幾格（0～5）。**已經算在 total 裡**，這裡只是記著給成本用 */
+    hammer?: number
+  }
   /** 黃：星力。fixed 有值＝星數沒動過，沿用遊戲算的那份 */
   star: { count: number; fixed: NumericOption | null }
   /** 藍綠：星火。manual 有值＝沿用同步來的總數；玩家改成自己挑之後就是 lines */
@@ -360,6 +368,8 @@ export function buildItem(
     scroll_upgrade: String(recipe.scroll.used),
     scroll_upgradeable_count: String(Math.max(0, recipe.scroll.total - recipe.scroll.used)),
     cuttable_count: '0',
+    // 遊戲的寫法：鎚子加開幾格，這一欄就是負幾（實測敲過 3 次是 -3）
+    scroll_resilience_count: String(-(recipe.scroll.hammer ?? 0)),
     golden_hammer_flag: '',
     potential_option_grade: recipe.potential.rank ? RANK_TEXT[recipe.potential.rank] : null,
     potential_option_1: line(recipe.potential, 0),
@@ -400,7 +410,15 @@ export function recipeFromItem(item: EquipmentItem): Recipe {
     icon: item.item_icon,
     specialRing: Number(item.special_ring_level) || undefined,
     base: layered ? base : normalizeLayer(item.item_total_option),
-    scroll: { used, total: used + (Number(item.scroll_upgradeable_count) || 0), stats: etc },
+    scroll: {
+      used,
+      total: used + (Number(item.scroll_upgradeable_count) || 0),
+      stats: etc,
+      // 負數＝白金鎚子加開的格數（見 nexonApi 的說明）；正數是別的意思，不算
+      hammer:
+        Math.min(HAMMER_MAX, Math.max(0, -(Number(item.scroll_resilience_count) || 0))) ||
+        undefined,
+    },
     star: { count: Number(item.starforce) || 0, fixed: star },
     flame: {
       lines: [],

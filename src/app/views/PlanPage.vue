@@ -13,6 +13,7 @@ import { groupByMonth, planRoute, type Candidate } from '../core/plan'
 import { buildItem, defaultSlot, recipeFromItem } from '../core/recipe'
 import { frontierFast, stageCubes, stagesFor, type Stage, type StepKind } from '../core/stages'
 import ItemTooltip from '../components/ItemTooltip.vue'
+import { HAMMER_ID } from '../core/hammer'
 import { localPoint, localViewport } from '../composables/useUiScale'
 import type { EquipmentItem } from '@/building/services/nexonApi'
 import { slotLabel } from '../core/slots'
@@ -65,6 +66,7 @@ const priceSource = {
   scrollMeso: (id: string) => prices.scrollPrice(id).meso,
   cubeTwd: (id: string) => prices.cubeTwd(id),
   cubeUnit: (id: string) => prices.cubeUnit(id),
+  hammerMeso: () => prices.mesoPrice(HAMMER_ID, null).meso,
 }
 
 const slotOf = (item: AppItem) =>

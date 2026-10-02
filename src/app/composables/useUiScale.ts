@@ -35,6 +35,9 @@ export function startUiScale(): void {
   started = true
   watchEffect(() => {
     document.documentElement.style.zoom = String(uiScale.value)
+    // vh 不吃 zoom：放大 1.2 倍之後 100vh 的東西會比視窗高 1.2 倍。
+    // 要「剛好一個視窗高」的版面用 calc(100vh / var(--ui-scale))。
+    document.documentElement.style.setProperty('--ui-scale', String(uiScale.value))
     try {
       localStorage.setItem(KEY, String(uiScale.value))
     } catch {
