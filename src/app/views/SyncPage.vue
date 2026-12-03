@@ -15,7 +15,7 @@ import {
 } from '@/building/services/nexonApi'
 import { useApiKeyStore } from '@/building/stores/apiKey'
 import { tooltipView } from '@/building/core/tooltipView'
-import { isExpired, type EventSkill, type SkillInput } from '../core/calibration'
+import { EVENT_PRESETS, isExpired, type EventSkill, type SkillInput } from '../core/calibration'
 import { equipmentDetail, setCountMismatches, soulExplainsGap, type Bucket } from '../core/detail'
 import { resonanceAttack } from '../core/soul'
 import { MAX_SNAPSHOTS } from '../core/snapshots'
@@ -203,6 +203,24 @@ function addEvent(): void {
     critDamage: '',
   })
 }
+
+/** 一鍵加常見的活動技能；已經有同名的就不再加（點兩下不會變兩份） */
+function addPreset(preset: (typeof EVENT_PRESETS)[number]): void {
+  const list = calibration.value?.events
+  if (!list || list.some((event) => event.name === preset.name)) return
+  list.push({
+    id: `e${Date.now().toString(36)}${list.length}`,
+    name: preset.name,
+    expire: preset.expire,
+    atk: preset.atk,
+    allStat: preset.allStat,
+    bossDamage: preset.bossDamage,
+    critDamage: preset.critDamage,
+  })
+}
+
+const hasEvent = (name: string): boolean =>
+  calibration.value?.events.some((event) => event.name === name) ?? false
 
 function removeEvent(event: EventSkill): void {
   const list = calibration.value?.events
@@ -662,6 +680,20 @@ const debugNotes = computed(() => {
                 >
                 <span class="grow"></span>
                 <button type="button" class="btn btn--sm" @click="addEvent">＋ 加一個</button>
+              </div>
+              <div class="row sync-presets">
+                <span class="hint sync-inline">常見的，點一下加入：</span>
+                <button
+                  v-for="preset in EVENT_PRESETS"
+                  :key="preset.name"
+                  type="button"
+                  class="chip"
+                  :disabled="hasEvent(preset.name)"
+                  :title="preset.note || undefined"
+                  @click="addPreset(preset)"
+                >
+                  {{ hasEvent(preset.name) ? '✓ ' : '＋ ' }}{{ preset.name }}
+                </button>
               </div>
               <p v-if="!calibration.events.length" class="hint">沒有就不用填。</p>
               <div
@@ -1282,5 +1314,10 @@ const debugNotes = computed(() => {
 
 .sync-fam-title {
   margin: 0;
+}
+.sync-presets {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 8px;
 }
 </style>

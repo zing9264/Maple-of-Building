@@ -52,7 +52,30 @@ export type SlotMap = Record<string, string>
  * 真的塞不下就回頭只留 item_description，外觀那兩個欄位先砍。
  */
 export function slimItem(item: EquipmentItem): EquipmentItem {
-  return { ...item }
+  return normalizePart({ ...item })
+}
+
+/**
+ * API 認不得的部位補回來。
+ *
+ * 新職業上線時，NEXON 的 API 對新的副武器種類回 `item_equipment_part: "(Unknown)"`
+ * （2026-12 蕾媞的「諾克斯魔法羽毛筆」實測）。部位名稱沒收錄的一律被當成**主武器**
+ * （isWeaponPart 是用「不是武器的部位」反推的），於是副武器拿去算星力、潛能、武器校正，
+ * 全部算錯。欄位（item_equipment_slot）倒是對的，所以照欄位補一個通用的部位名。
+ *
+ * 只補副武器：主武器欄位回 (Unknown) 的話，維持「當主武器」本來就對。
+ */
+export function normalizePart<T extends EquipmentItem>(item: T): T {
+  const part = item.item_equipment_part
+  if ((part === '(Unknown)' || !part) && item.item_equipment_slot === '輔助武器') {
+    return { ...item, item_equipment_part: '輔助武器' }
+  }
+  // 蕾媞的武器：遊戲提示框寫「武器・單手・祕卷」，API 卻回「太刀」（劍豪的雙手武器）。
+  // 不改的話卷軸會列雙手武器卷、挑基底會跟劍豪的太刀混在一起。
+  if (item.item_equipment_slot === '武器' && item.item_name?.endsWith('祕卷') && part !== '祕卷') {
+    return { ...item, item_equipment_part: '祕卷' }
+  }
+  return item
 }
 
 /**

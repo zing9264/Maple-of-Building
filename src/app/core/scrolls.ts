@@ -302,7 +302,7 @@ const TWO_HANDED = new Set([
   '古代之弓',
   '加農砲',
 ])
-const ONE_HANDED = new Set(['單手斧', '短杖', '短劍', '拳套', '火槍', '指虎', '手杖'])
+const ONE_HANDED = new Set(['單手斧', '短杖', '短劍', '拳套', '火槍', '指虎', '手杖', '祕卷'])
 
 export interface ScrollTargets {
   targets: ScrollTarget[]

@@ -15,6 +15,7 @@ import {
   duplicateItem,
   equipmentOf,
   mergeSync,
+  normalizePart,
   presetLoadout,
   pruneSlotMap,
   type AppItem,
@@ -149,7 +150,16 @@ function withSouls(record: CharacterRecord): CharacterRecord {
 
 /** 把一筆可能是舊格式的角色紀錄補齊成現在的形狀。讀存檔與匯入都走這裡 */
 export function normalizeRecord(record: CharacterRecord): CharacterRecord {
-  return withSnapshots(withPets(withFamiliars(withSouls(record))))
+  return withSnapshots(withPets(withFamiliars(withSouls(withPartsFixed(record)))))
+}
+
+/** 舊存檔裡 API 回 "(Unknown)" 的副武器，讀進來時補上部位（見 normalizePart） */
+function withPartsFixed(record: CharacterRecord): CharacterRecord {
+  if (!record.items?.some((item) => normalizePart(item.api) !== item.api)) return record
+  return {
+    ...record,
+    items: record.items.map((item) => ({ ...item, api: normalizePart(item.api) })),
+  }
 }
 
 interface Persisted {

@@ -58,6 +58,54 @@ export function emptyCalibration(): Calibration {
   }
 }
 
+/**
+ * 常見的活動技能，一鍵加進清單（加進去之後跟手填的一樣，可以改、可以移除）。
+ *
+ * 數字抄自遊戲內技能提示框（2026-12-04，玩家截圖）。只列會進戰鬥力的四項：
+ * 攻擊力／魔力、全屬性、BOSS 傷害、爆擊傷害；無視防禦、爆擊機率、一般怪傷害、HP、
+ * 神秘／真實之力都不進戰鬥力。
+ *
+ * 期限是那一期活動的；下一期數字或日期變了，改這張表就好。
+ */
+export const EVENT_PRESETS: ReadonlyArray<Omit<EventSkill, 'id'> & { note: string }> = [
+  {
+    name: '挑戰者',
+    note: '挑戰者伺服器的特殊能力，沒有期限',
+    expire: '',
+    atk: '80',
+    allStat: '100',
+    bossDamage: '70',
+    critDamage: '40',
+  },
+  {
+    name: '燃燒BEYOND',
+    note: '',
+    expire: '2027-04-06',
+    atk: '30',
+    allStat: '30',
+    bossDamage: '20',
+    critDamage: '',
+  },
+  {
+    name: '訓練日記',
+    note: '',
+    expire: '2027-03-02',
+    atk: '10',
+    allStat: '10',
+    bossDamage: '15',
+    critDamage: '',
+  },
+  {
+    name: 'OVERDRIVE力量提升',
+    note: '',
+    expire: '2026-12-15',
+    atk: '',
+    allStat: '',
+    bossDamage: '20',
+    critDamage: '',
+  },
+]
+
 export function isExpired(event: EventSkill, now = new Date()): boolean {
   const text = event.expire.trim()
   if (!text) return false

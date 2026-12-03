@@ -39,6 +39,8 @@ export const SECONDARY_PARTS: ReadonlySet<string> = new Set([
   '手鐲',
   '手環',
   '調節器',
+  // API 認不得的新副武器（蕾媞的魔法羽毛筆回 "(Unknown)"）由 normalizePart 歸到這裡
+  '輔助武器',
 ])
 
 /**
