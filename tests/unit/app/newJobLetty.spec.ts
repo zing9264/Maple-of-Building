@@ -116,3 +116,42 @@ describe('挑戰者伺服器的活動技能預設', () => {
     expect(activeEventTotals(events, new Date('2026-12-16T12:00:00')).bossDamage).toBe(105)
   })
 })
+
+describe('基底庫：蕾媞的武器與副武器', () => {
+  it('祕卷三把都在、部位是祕卷（不是 API 回的太刀），製作台挑武器時列得出來', async () => {
+    const { BASES, basesFor } = await import('@/app/core/bases')
+    const tomes = BASES.filter((b) => b.name.endsWith('祕卷'))
+    expect(tomes.map((b) => b.name).sort()).toEqual(
+      ['夫尼爾祕卷', '神祕冥界幽靈祕卷', '航海師祕卷'].sort(),
+    )
+    expect(new Set(tomes.map((b) => b.part))).toEqual(new Set(['祕卷']))
+    const picked = basesFor({ slot: '武器', job: 'magician', minLevel: 0, samePart: '祕卷' })
+    expect(picked.map((b) => b.name)).toContain('神祕冥界幽靈祕卷')
+    expect(picked.every((b) => b.part === '祕卷')).toBe(true)
+  })
+
+  it('魔法羽毛筆是副武器，挑副武器時列得出來、挑主武器時不會混進去', async () => {
+    const { BASES, basesFor } = await import('@/app/core/bases')
+    const quills = BASES.filter((b) => b.name.endsWith('魔法羽毛筆'))
+    expect(quills.length).toBeGreaterThanOrEqual(2)
+    expect(new Set(quills.map((b) => b.part))).toEqual(new Set(['輔助武器']))
+    const sub = basesFor({ slot: '輔助武器', job: 'magician', minLevel: 0 }).map((b) => b.name)
+    expect(sub).toContain('諾克斯魔法羽毛筆')
+    const main = basesFor({ slot: '武器', job: 'magician', minLevel: 0 }).map((b) => b.name)
+    expect(main).not.toContain('諾克斯魔法羽毛筆')
+  })
+
+  it('基底庫裡不再有 API 回錯的部位', async () => {
+    const { BASES } = await import('@/app/core/bases')
+    expect(BASES.filter((b) => b.part === '(Unknown)' || !b.part).map((b) => b.name)).toEqual([])
+  })
+
+  it('主武器回 (Unknown) 的照名稱結尾認（記憶長杖優先於長杖）', () => {
+    const staff = normalizePart({
+      item_name: '航海師記憶長杖',
+      item_equipment_part: '(Unknown)',
+      item_equipment_slot: '武器',
+    } as EquipmentItem)
+    expect(staff.item_equipment_part).toBe('記憶長杖')
+  })
+})

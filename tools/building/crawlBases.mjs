@@ -234,7 +234,91 @@ function pickSlots(votes) {
  * 一件裝備的基底定義。
  * 寶石的數值只存在 item_total_option（四個分層全是 0），這種情況改用 total 當基底。
  */
-function toBase(item) {
+/**
+ * API 認不得的部位補回來。規則跟 app 的 normalizePart（src/app/core/inventory.ts）一樣，
+ * 兩邊要一起改 —— 這支是 .mjs，import 不了 TS。
+ *
+ * 新職業上線時 API 對新的武器種類回錯：蕾媞的副武器回 "(Unknown)"、祕卷回「太刀」，
+ * 連舊職業的「航海師記憶長杖」也開始回 "(Unknown)"（2026-12-04 爬到）。基底庫的部位錯了，
+ * 製作台挑基底時就會把副武器當主武器、把祕卷跟劍豪的太刀混在一起。
+ *
+ * knownWeaponParts：已知的主武器部位名稱，拿來從道具名稱的結尾認出武器種類。
+ */
+export function normalizeBasePart(item, knownWeaponParts = []) {
+  const part = item.item_equipment_part
+  const slot = item.item_equipment_slot
+  const name = item.item_name ?? ''
+  if ((part === '(Unknown)' || !part) && slot === '輔助武器') return '輔助武器'
+  if (slot === '武器' && name.endsWith('祕卷')) return '祕卷'
+  if ((part === '(Unknown)' || !part) && slot === '武器') {
+    // 名稱結尾是哪一種武器（取最長的：「記憶長杖」優先於「長杖」）
+    const hit = knownWeaponParts
+      .filter((known) => name.endsWith(known))
+      .sort((a, b) => b.length - a.length)[0]
+    if (hit) return hit
+  }
+  return part
+}
+
+/**
+ * 認武器種類用的部位名稱，從上一版的基底庫收集。開跑時設一次 ——
+ * 重建是從空的基底庫開始的，邊建邊收的話，早出現的那幾把會認不出來。
+ */
+let knownWeaponParts = []
+
+/** 從已有的基底收集主武器部位名稱（不是武器的部位不收） */
+function weaponPartsOf(bases) {
+  const out = new Set()
+  for (const base of bases.values()) {
+    if (base.part && base.part !== '(Unknown)' && !NOT_WEAPON_PARTS.has(base.part))
+      out.add(base.part)
+  }
+  return [...out]
+}
+
+/** 跟 equipSlots.ts 的 NON_WEAPON_PARTS 同一份意思：剩下的才是主武器 */
+const NOT_WEAPON_PARTS = new Set([
+  '帽子',
+  '臉飾',
+  '眼飾',
+  '上衣',
+  '套服',
+  '褲/裙',
+  '鞋子',
+  '手套',
+  '披風',
+  '耳環',
+  '肩膀裝飾',
+  '戒指',
+  '墜飾',
+  '腰帶',
+  '勳章',
+  '徽章',
+  '胸章',
+  '口袋道具',
+  '機器心臟',
+  '機器人',
+  '圖騰',
+  '寶石',
+  '拼圖',
+  '稱號',
+  '輔助特殊技能戒指',
+  '輔助武器',
+  '盾牌',
+  '力量之盾',
+  '靈符',
+  '符咒',
+  '遺跡',
+  '深淵通行',
+  '發信器',
+  '魔法箭',
+  '鎖鏈',
+  '手鐲',
+  '手環',
+  '調節器',
+])
+
+function toBase(item, knownWeaponParts = []) {
   const layers = [
     item.item_base_option,
     item.item_starforce_option,
@@ -244,7 +328,7 @@ function toBase(item) {
   const base = layers.every(isEmpty) ? slimOption(item.item_total_option) : layers[0]
   return {
     name: item.item_name,
-    part: item.item_equipment_part,
+    part: normalizeBasePart(item, knownWeaponParts),
     level: Number(item.item_base_option?.base_equipment_level ?? 0),
     base,
     scrollSlots: baseScrollSlots(item),
@@ -318,10 +402,12 @@ function absorb(items, setEffects, bases, memberships, refreshed) {
       const slots = baseScrollSlots(item)
       entry.slotVotes[slots] = (entry.slotVotes[slots] ?? 0) + 1
       entry.scrollSlots = pickSlots(entry.slotVotes)
+      // 部位跟著規則走（舊資料可能存的是 API 回錯的 "(Unknown)"／太刀）
+      entry.part = normalizeBasePart(item, knownWeaponParts)
       // 舊資料沒有圖，之後再看到同一件時補上
       if (!entry.icon && item.item_icon) entry.icon = item.item_icon
     } else {
-      entry = toBase(item)
+      entry = toBase(item, knownWeaponParts)
       bases.set(item.item_name, entry)
       added += 1
     }
@@ -362,6 +448,7 @@ function rebuild() {
   }
 
   const previous = new Map(readJson(OUT_FILE, []).map((b) => [b.name, b]))
+  knownWeaponParts = weaponPartsOf(previous)
   const bases = new Map()
   const memberships = new Map(
     readJson(MEMBERSHIP_FILE, [])
@@ -441,6 +528,7 @@ async function main() {
   const done = new Set(state.done)
 
   const bases = new Map(readJson(OUT_FILE, []).map((b) => [b.name, b]))
+  knownWeaponParts = weaponPartsOf(bases)
   // 道具 → 套裝的對照資料庫。實際觀察到的會蓋掉先前用名稱推論的 inferred 項目。
   const memberships = new Map(readJson(MEMBERSHIP_FILE, []).map((m) => [m.itemName, m]))
   const startCount = bases.size

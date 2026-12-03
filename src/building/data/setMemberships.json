@@ -152,6 +152,13 @@
     "source": "observed"
   },
   {
+    "itemName": "永恆魔光盾",
+    "setNames": [
+      "永恆套裝(法師)"
+    ],
+    "source": "observed"
+  },
+  {
     "itemName": "創世長杖",
     "setNames": [
       "永恆套裝(法師)",
@@ -458,10 +465,17 @@
     "setNames": [
       "神祕冥界套裝(法師)"
     ],
-    "source": "manual"
+    "source": "observed"
   },
   {
     "itemName": "神祕冥界幽靈記憶長杖",
+    "setNames": [
+      "神祕冥界套裝(法師)"
+    ],
+    "source": "observed"
+  },
+  {
+    "itemName": "神祕冥界幽靈閃耀之杖",
     "setNames": [
       "神祕冥界套裝(法師)"
     ],
@@ -587,6 +601,13 @@
     "source": "observed"
   },
   {
+    "itemName": "神祕冥界幽靈靈魂射手",
+    "setNames": [
+      "神祕冥界套裝(海盜)"
+    ],
+    "source": "observed"
+  },
+  {
     "itemName": "神祕冥界幽靈小偷手套",
     "setNames": [
       "神祕冥界套裝(盜賊)"
@@ -637,6 +658,13 @@
   },
   {
     "itemName": "神祕冥界幽靈手杖",
+    "setNames": [
+      "神祕冥界套裝(盜賊)"
+    ],
+    "source": "observed"
+  },
+  {
+    "itemName": "神祕冥界幽靈仙扇",
     "setNames": [
       "神祕冥界套裝(盜賊)"
     ],
@@ -811,6 +839,34 @@
     "source": "observed"
   },
   {
+    "itemName": "航海師強弩",
+    "setNames": [
+      "航海師套裝(弓箭手)"
+    ],
+    "source": "observed"
+  },
+  {
+    "itemName": "航海師雙弩槍",
+    "setNames": [
+      "航海師套裝(弓箭手)"
+    ],
+    "source": "observed"
+  },
+  {
+    "itemName": "航海師文字長杖",
+    "setNames": [
+      "航海師套裝(法師)"
+    ],
+    "source": "observed"
+  },
+  {
+    "itemName": "航海師文字短杖",
+    "setNames": [
+      "航海師套裝(法師)"
+    ],
+    "source": "observed"
+  },
+  {
     "itemName": "航海師法師手套",
     "setNames": [
       "航海師套裝(法師)"
@@ -853,9 +909,37 @@
     "source": "observed"
   },
   {
+    "itemName": "航海師祕卷",
+    "setNames": [
+      "航海師套裝(法師)"
+    ],
+    "source": "observed"
+  },
+  {
+    "itemName": "航海師記憶長杖",
+    "setNames": [
+      "航海師套裝(法師)"
+    ],
+    "source": "observed"
+  },
+  {
+    "itemName": "航海師閃耀之杖",
+    "setNames": [
+      "航海師套裝(法師)"
+    ],
+    "source": "observed"
+  },
+  {
     "itemName": "航海師陰陽扇",
     "setNames": [
       "航海師套裝(法師)"
+    ],
+    "source": "observed"
+  },
+  {
+    "itemName": "航海師武拳",
+    "setNames": [
+      "航海師套裝(海盜)"
     ],
     "source": "observed"
   },
@@ -965,7 +1049,21 @@
     "source": "observed"
   },
   {
+    "itemName": "航海師短刀",
+    "setNames": [
+      "航海師套裝(盜賊)"
+    ],
+    "source": "observed"
+  },
+  {
     "itemName": "航海師太刀",
+    "setNames": [
+      "航海師套裝(戰士)"
+    ],
+    "source": "observed"
+  },
+  {
+    "itemName": "航海師死亡魔劍",
     "setNames": [
       "航海師套裝(戰士)"
     ],
@@ -1029,6 +1127,13 @@
   },
   {
     "itemName": "航海師調節器",
+    "setNames": [
+      "航海師套裝(戰士)"
+    ],
+    "source": "observed"
+  },
+  {
+    "itemName": "航海師戰戟",
     "setNames": [
       "航海師套裝(戰士)"
     ],

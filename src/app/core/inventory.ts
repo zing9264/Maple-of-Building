@@ -10,6 +10,8 @@
 // 重新同步只換掉 worn 與 preset 兩種，made 一律不動。
 
 import type { EquipmentItem } from '@/building/services/nexonApi'
+import { isWeaponPart } from '@/building/data/equipSlots'
+import { BASES } from './bases'
 import type { Recipe } from './recipe'
 import { OVERALL_BLOCKED_SLOT, OVERALL_PART, OVERALL_SLOT } from './slots'
 
@@ -75,8 +77,25 @@ export function normalizePart<T extends EquipmentItem>(item: T): T {
   if (item.item_equipment_slot === '武器' && item.item_name?.endsWith('祕卷') && part !== '祕卷') {
     return { ...item, item_equipment_part: '祕卷' }
   }
+  // 主武器也會回 (Unknown)（「航海師記憶長杖」2026-12 開始這樣回）。照名稱結尾認武器種類，
+  // 取最長的那個（「記憶長杖」優先於「長杖」）；認不出來就維持原樣 —— 當主武器本來就對。
+  if ((part === '(Unknown)' || !part) && item.item_equipment_slot === '武器') {
+    const hit = WEAPON_PARTS.filter((known) => item.item_name?.endsWith(known)).sort(
+      (a, b) => b.length - a.length,
+    )[0]
+    if (hit) return { ...item, item_equipment_part: hit }
+  }
   return item
 }
+
+/** 基底庫裡出現過的主武器部位名稱（拿來從道具名稱認出武器種類） */
+const WEAPON_PARTS: readonly string[] = [
+  ...new Set(
+    BASES.map((base) => base.part).filter(
+      (part) => part && part !== '(Unknown)' && isWeaponPart(part),
+    ),
+  ),
+]
 
 /**
  * 兩件道具是不是同一件。
