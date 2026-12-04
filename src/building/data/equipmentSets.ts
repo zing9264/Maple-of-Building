@@ -47,6 +47,20 @@ export const SET_MEMBERSHIPS: readonly SetMembership[] = setMembershipData as Se
 
 const BY_ITEM_NAME = new Map<string, string[]>(SET_MEMBERSHIPS.map((m) => [m.itemName, m.setNames]))
 
+/**
+ * 紫翼耳環／紫翼戒指：飾品版的幸運道具，頂替漆黑BOSS與頂級培羅德套裝裡同部位的那一件。
+ *
+ * 規則是拿爬蟲快取對 API 件數歸納出來的（2026-12-05，約 1,900 位有這兩組套裝的角色）：
+ * - 那一套已經穿滿 3 件才會補上 1 件（只穿 1 件培羅德＋紫翼耳環，API 不加）。
+ * - 兩套同時補：戴紫翼耳環、漆黑與培羅德都 ≥3 件的，兩邊都多 1 件。
+ * - 那一格已經有正品（紫翼戒指＋巨大的恐怖）就不再加。
+ * 戴紫翼耳環的 9 位漆黑、8 位培羅德全部吻合；沒照這條算時，這 17 筆全部少 1 件。
+ */
+const LUCKY_ACCESSORIES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  紫翼耳環: { 漆黑BOSS套裝: '指揮官力量耳環', 頂級培羅德套裝: '頂級培羅德耳環' },
+  紫翼戒指: { 漆黑BOSS套裝: '巨大的恐怖', 頂級培羅德套裝: '頂級培羅德戒指' },
+}
+
 export interface SetCountResult {
   counts: Record<string, number>
   /** 對照表裡查不到的裝備名稱，UI 應提示這些可能導致套裝件數低估 */
@@ -64,9 +78,17 @@ export function countSetPieces(itemNames: readonly string[]): SetCountResult {
   const unknownItems: string[] = []
   const luckyWeapons: string[] = []
 
+  // 同名的戴兩件只亮一格：墜飾欄可以戴兩條「頂級培羅德烙印墜飾」，遊戲只算 1 件
+  // （爬蟲快取 125 位這樣戴的角色，124 位 API 都只算一件）。
+  const counted = new Set<string>()
+  const luckyAccessories: string[] = []
   for (const name of itemNames) {
     if (isLuckyWeapon(name)) {
       luckyWeapons.push(name)
+      continue
+    }
+    if (LUCKY_ACCESSORIES[name]) {
+      luckyAccessories.push(name)
       continue
     }
     const sets = BY_ITEM_NAME.get(name)
@@ -74,7 +96,17 @@ export function countSetPieces(itemNames: readonly string[]): SetCountResult {
       unknownItems.push(name)
       continue
     }
+    if (counted.has(name)) continue
+    counted.add(name)
     for (const setName of sets) counts[setName] = (counts[setName] ?? 0) + 1
+  }
+
+  for (const name of luckyAccessories) {
+    for (const [setName, replaces] of Object.entries(LUCKY_ACCESSORIES[name])) {
+      if (counted.has(replaces) || (counts[setName] ?? 0) < LUCKY_MIN_PIECES) continue
+      counts[setName] += 1
+      counted.add(replaces)
+    }
   }
 
   for (const name of luckyWeapons) {
