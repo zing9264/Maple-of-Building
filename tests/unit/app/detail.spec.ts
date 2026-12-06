@@ -229,20 +229,22 @@ describe('時裝', () => {
     expect(cashBaseline([expired], Date.parse('2026-09-18')).flat).toEqual({})
   })
 
-  it('身上穿的＝基本欄被啟用中的時裝 preset 逐格蓋過去', () => {
-    const hat = (name: string): CashItem => ({
+  it('能力值只看基本欄：造型預設只換外觀，蓋不掉帶能力值的時裝', () => {
+    const hat = (name: string, stat = false): CashItem => ({
       ...ring,
       cash_item_equipment_slot: '帽子',
       cash_item_name: name,
-      cash_item_option: [],
+      cash_item_option: stat ? [{ option_type: 'INT', option_value: '10' }] : [],
     })
     const worn = wornCashItems({
-      preset_no: 2,
-      cash_item_equipment_base: [hat('基本帽'), ring],
-      cash_item_equipment_preset_1: [hat('一號帽')],
-      cash_item_equipment_preset_2: [hat('二號帽')],
+      preset_no: 1,
+      cash_item_equipment_base: [hat('究極燃燒王冠', true), ring],
+      cash_item_equipment_preset_1: [hat('午夜墨鏡')],
     })
-    expect(worn.map((entry) => entry.cash_item_name).sort()).toEqual(['二號帽', '愛情加速機器'])
+    expect(worn.map((entry) => entry.cash_item_name).sort()).toEqual([
+      '愛情加速機器',
+      '究極燃燒王冠',
+    ])
     expect(wornCashItems(null)).toEqual([])
   })
 })

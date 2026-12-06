@@ -609,21 +609,15 @@ interface CashEquipmentResponse {
 }
 
 /**
- * 實際穿在身上的時裝：基本欄，被啟用中的時裝 preset 逐格蓋過去。
- * （時裝 preset 跟裝備 preset 是兩套獨立的編號。）
+ * 算能力值的時裝：只看基本欄（cash_item_equipment_base）。
+ *
+ * 時裝 preset（遊戲裡的「造型預設」）只換外觀，帶能力值的時裝留在基本欄照樣生效。
+ * 以前把啟用中的 preset 逐格蓋到基本欄上，結果「午夜墨鏡」這種純外觀的蓋掉了
+ * 帶能力值的「究極燃燒王冠」（全屬 +10）：蕾媞實測 INT 少 20、魔攻 少 10，
+ * 遊戲提示框「裝備道具」那行正好多這些（2026-12-07，玩家截圖對過）。
  */
 export function wornCashItems(res: CashEquipmentResponse | null): CashItem[] {
-  if (!res) return []
-  const bySlot = new Map<string, CashItem>()
-  for (const item of res.cash_item_equipment_base ?? []) {
-    bySlot.set(item.cash_item_equipment_slot, item)
-  }
-  const key =
-    `cash_item_equipment_preset_${Number(res.preset_no) || 0}` as keyof CashEquipmentResponse
-  for (const item of (res[key] as CashItem[] | undefined) ?? []) {
-    bySlot.set(item.cash_item_equipment_slot, item)
-  }
-  return [...bySlot.values()]
+  return res?.cash_item_equipment_base ?? []
 }
 
 /**
