@@ -497,8 +497,8 @@ const plain = (entered: string | undefined): number => Number(String(entered ?? 
  * 手填欄位 → 公式欄位。
  *
  * 用來把「留空時會採用的值」倒回來給輸入框當 placeholder：空白的格子不該讓玩家
- * 猜我們偷偷用了什麼（女皇祝福預設 30、P寵攻擊照寵物數推 36，都是有假設的值，
- * 看不到就沒人會去質疑它對不對）。
+ * 猜我們偷偷用了什麼（以前女皇祝福預設 30、P寵攻擊照寵物數推 36，看不到就沒人
+ * 去質疑，結果兩個都猜錯；現在改從 0 轉技能 API 帶入、沒有預設）。
  *
  * 只列有意義預設值的欄位；技能與終傷留空就是 0，標 placeholder 只是雜訊。
  */
@@ -515,20 +515,13 @@ export const MANUAL_TO_FIELD: Partial<Record<keyof ManualBaseline, string>> = {
   damage: 'dmg',
   bossDamage: 'bossDmg',
   critDamage: 'critDmg',
-  empressBless: 'adjEmpressBless',
-  petAtk: 'adjPetAtk',
 }
 
 /** 推導得到、但不屬於「面板三欄」的項目 */
 export interface DerivedSpecials {
   /** 武器校正值（= 標準武器總攻 − 實際武器總攻），見 core/weaponDerive.ts */
   adjWeaponAtk: number
-  /** P寵攻擊：由寵物數推得的套組值 */
-  petAtk: number
 }
-
-/** 女皇祝福是技能，API 撈不到；上游的預設值就是滿級的 30 */
-const EMPRESS_BLESS_DEFAULT = 30
 
 export interface AssembleOptions {
   /**
@@ -594,8 +587,11 @@ export function assembleFields(
 
     // ── 上游「特殊項目」。缺這一整組實測會高 11.4%，見 ManualBaseline 的說明 ──
     adjWeaponAtk: specials?.adjWeaponAtk ?? 0,
-    adjEmpressBless: override(manual.empressBless, EMPRESS_BLESS_DEFAULT),
-    adjPetAtk: override(manual.petAtk, specials?.petAtk ?? 0),
+    // 女皇祝福與 P寵都沒有預設：上游預設女皇滿級 30、我們以前照寵物隻數推 P寵，
+    // 兩個都是猜的 —— 女皇 0 級、寵物不是 P寵的角色會被平白多算 66 攻（蕾媞實測）。
+    // 現在由呼叫端從 0 轉技能 API 帶進來（app/core/skillAddBack.ts）
+    adjEmpressBless: plain(manual.empressBless),
+    adjPetAtk: plain(manual.petAtk),
     adjEventAtk: plain(manual.eventAtk),
     adjEventAllStat: plain(manual.eventAllStat),
     adjEventBossDmg: plain(manual.eventBossDmg),

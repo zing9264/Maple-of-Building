@@ -52,7 +52,9 @@ import { deriveWeapon, hasWeaponFinalDamage } from '@/building/core/weaponDerive
 import { emptySource, addTo, type BaselineSource } from '@/building/core/baseline'
 import { sumOptions, type StatKey } from '@/building/core/optionParser'
 import type { SoulItem } from './soul'
+import { skillAddBack } from './skillAddBack'
 import type {
+  BeginnerSkill,
   CashItem,
   EquipmentItem,
   HexaStatCore,
@@ -80,6 +82,8 @@ export interface CharacterSources {
   title: TitleInfo | null
   /** 時裝。舊的同步紀錄沒有這一欄 —— 重新同步才有 */
   cashItems?: CashItem[]
+  /** 0 轉技能（女皇的祝福、P寵套組從這裡來）。舊的同步紀錄沒有 —— 重新同步才有 */
+  beginnerSkills?: BeginnerSkill[]
 }
 
 /** 萌獸的合計。跟裝備無關，但玩家可以換，所以獨立成一個輸入 */
@@ -122,8 +126,6 @@ export const NO_FAMILIAR: FamiliarSummary = {
   finalDamageSources: [],
 }
 
-/** P寵攻擊是套組效果：0／1／2／3 隻 */
-const PET_SET_ATK = [0, 8, 18, 36]
 const ZERO_JOB = '神之子'
 
 export interface LoadoutStats {
@@ -238,12 +240,18 @@ export function computeLoadout(
   const panel = new Map(
     character.stat.map((entry) => [entry.stat_name, Number(entry.stat_value) || 0]),
   )
+  // 女皇的祝福、P寵套組：從 0 轉技能來。舊存檔沒有就是 0（畫面會請玩家重新同步）
+  const addBack = skillAddBack(character.beginnerSkills)
   const fields = assembleFields(
     derived,
-    manual,
+    {
+      ...manual,
+      empressBless: manual.empressBless ?? String(addBack?.empress ?? 0),
+      petAtk: manual.petAtk ?? String(addBack?.petSet ?? 0),
+    },
     slots,
     panel,
-    { adjWeaponAtk: correction, petAtk: PET_SET_ATK[Math.min(character.pets.length, 3)] },
+    { adjWeaponAtk: correction },
     // API 的面板含同步當下的 buff，傷害類一律從零件加總
     { damageFrom: 'sources' },
   )

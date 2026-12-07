@@ -1,10 +1,13 @@
 // 校正：API 撈不到、只能玩家自己填的東西。
 //
-// 原則：**跟裝備有關的全部自動推導，跟裝備無關的才手填。** 手填的只剩三類，
-// 而且方向不一樣 ——
+// 原則：**跟裝備有關的全部自動推導，跟裝備無關的才手填。** 手填的分兩個方向 ——
 //   技能      扣掉。遊戲算戰鬥力不含技能
 //   師徒系統  扣掉。同上，而且沒有 API
 //   活動技能  加回來。它算戰鬥力，但藏在提示框「技能」那行裡，跟著被扣掉了
+//   可疑的結界 加回來。同上（結界核心的 INT／LUK／魔力／INT% 都併在「技能」那行）
+//
+// 女皇的祝福與 P寵套組也是「藏在技能行、要加回來」的，但 API 給得出數值，
+// 不用手填 —— 見 skillAddBack.ts。
 //
 // 這裡沒有「直接抄［套用中的數值］」的欄位：那些總數跟裝備有關，換一件就過期，
 // 而且過期了畫面上看不出來。零件都接上之後不需要它了。
@@ -34,10 +37,24 @@ export interface EventSkill {
   critDamage: string
 }
 
+/** 可疑的結界：結界核心給的數值，照核心視窗抄 */
+export interface BarrierInput {
+  main: string
+  sub: string
+  atk: string
+  mainPercent: string
+}
+
 export interface Calibration {
   skill: SkillInput
   mentor: { atk: string; bossDamage: string }
   events: EventSkill[]
+  /** 後來加的，舊存檔沒有 —— 讀的地方一律當成沒填 */
+  barrier?: BarrierInput
+}
+
+export function emptyBarrier(): BarrierInput {
+  return { main: '', sub: '', atk: '', mainPercent: '' }
 }
 
 export function emptyCalibration(): Calibration {
@@ -55,6 +72,7 @@ export function emptyCalibration(): Calibration {
     },
     mentor: { atk: '', bossDamage: '' },
     events: [],
+    barrier: emptyBarrier(),
   }
 }
 
@@ -133,6 +151,7 @@ const text = (value: number): string => (value ? String(value) : '')
 /** 轉成核心公式吃的輸入格式 */
 export function toManualInput(calibration: Calibration, now = new Date()): ManualInput {
   const { skill, mentor } = calibration
+  const barrier = calibration.barrier ?? emptyBarrier()
   const event = activeEventTotals(calibration.events, now)
   return {
     mainSkillFlat: skill.mainFlat,
@@ -150,5 +169,9 @@ export function toManualInput(calibration: Calibration, now = new Date()): Manua
     eventAllStat: text(event.allStat),
     eventBossDmg: text(event.bossDamage),
     eventCritDmg: text(event.critDamage),
+    barrierMainStat: barrier.main,
+    barrierSubStat: barrier.sub,
+    barrierAtk: barrier.atk,
+    barrierMainStatPercent: barrier.mainPercent,
   }
 }

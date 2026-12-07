@@ -255,6 +255,18 @@ export interface PetPotential {
   increase: number
 }
 
+/**
+ * 0 轉技能（/character/skill?character_skill_grade=0）的一條。
+ * 女皇的祝福、P寵套組（滴答滴答童話時間）的數值只有這裡有：它們在遊戲提示框裡併在
+ * 「技能」那行，跟著技能被扣掉，但戰鬥力要算 —— 所以得知道各是多少才能加回來。
+ */
+export interface BeginnerSkill {
+  name: string
+  level: number
+  /** 這一級的效果文字（「攻擊力30、魔力30增加」）；沒學的是空字串 */
+  effect: string
+}
+
 export interface SymbolItem {
   symbol_name: string
   symbol_level: number
@@ -375,6 +387,8 @@ export interface RawCharacterData {
   title: TitleInfo | null
   /** 身上的時裝。跟裝備 preset 無關 —— 換哪一套裝備都是同一批時裝 */
   cashItems: CashItem[]
+  /** 0 轉技能；沒撈到是 null（跟「撈到了、什麼都沒學」分開） */
+  beginnerSkills: BeginnerSkill[] | null
   /** 遊戲裡目前啟用的裝備 preset（1~3） */
   presetNo: number
   /**
@@ -428,6 +442,7 @@ export async function fetchCharacter(
     '聯盟冠軍',
     '內在潛能',
     '時裝',
+    '0 轉技能',
   ]
   const total = steps.length
   let step = 0
@@ -539,6 +554,21 @@ export async function fetchCharacter(
       '時裝',
       warnings,
     )
+    await sleep(THROTTLE_MS)
+
+    advance()
+    const skillRes = await optional<{
+      character_skill?: {
+        skill_name?: string
+        skill_level?: number
+        skill_effect?: string | null
+      }[]
+    }>(
+      '/character/skill',
+      { ...q, character_skill_grade: '0' },
+      '0 轉技能（女皇的祝福、P寵套組）',
+      warnings,
+    )
 
     return {
       ocid,
@@ -567,6 +597,13 @@ export async function fetchCharacter(
       ability: (abilityRes?.ability_info ?? []).map((e) => String(e.ability_value ?? '')),
       title: equipmentRes.title ?? null,
       cashItems: wornCashItems(cashRes),
+      beginnerSkills: skillRes
+        ? (skillRes.character_skill ?? []).map((entry) => ({
+            name: String(entry.skill_name ?? ''),
+            level: Number(entry.skill_level) || 0,
+            effect: String(entry.skill_effect ?? ''),
+          }))
+        : null,
       presetNo: Number(equipmentRes.preset_no) || 1,
       presets: {
         1: equipmentRes.item_equipment_preset_1 ?? [],

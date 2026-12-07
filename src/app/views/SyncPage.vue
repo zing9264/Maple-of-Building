@@ -6,7 +6,7 @@
 //
 // API 的面板值是**即時的、含同步當下身上的 buff**。我們從零件重建的值不含 buff，
 // 所以面板比重建值高不一定是錯 —— 畫面上要講清楚，不能只亮一個紅字。
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   DAILY_QUOTA,
   fetchCharacter,
@@ -15,7 +15,15 @@ import {
 } from '@/building/services/nexonApi'
 import { useApiKeyStore } from '@/building/stores/apiKey'
 import { tooltipView } from '@/building/core/tooltipView'
-import { EVENT_PRESETS, isExpired, type EventSkill, type SkillInput } from '../core/calibration'
+import {
+  EVENT_PRESETS,
+  emptyBarrier,
+  isExpired,
+  type BarrierInput,
+  type EventSkill,
+  type SkillInput,
+} from '../core/calibration'
+import { skillAddBack } from '../core/skillAddBack'
 import { equipmentDetail, setCountMismatches, soulExplainsGap, type Bucket } from '../core/detail'
 import { resonanceAttack } from '../core/soul'
 import { MAX_SNAPSHOTS } from '../core/snapshots'
@@ -192,6 +200,25 @@ const statLabels = computed(() =>
   worn.value ? [worn.value.labels.main, worn.value.labels.sub, worn.value.labels.attack] : [],
 )
 
+// 舊存檔的校正沒有結界這一欄；補一份空的，輸入框才綁得上（空的＝沒填，不影響計算）
+watch(
+  calibration,
+  (value) => {
+    if (value && !value.barrier) value.barrier = emptyBarrier()
+  },
+  { immediate: true },
+)
+
+const BARRIER_CELLS = computed<ReadonlyArray<{ id: keyof BarrierInput; label: string }>>(() => [
+  { id: 'main', label: statLabels.value[0] ?? '主屬性' },
+  { id: 'sub', label: statLabels.value[1] ?? '副屬性' },
+  { id: 'atk', label: statLabels.value[2] ?? '攻擊力' },
+  { id: 'mainPercent', label: `${statLabels.value[0] ?? '主屬性'} %` },
+])
+
+/** 女皇的祝福、P寵套組：從 0 轉技能 API 來。null＝這份存檔沒有那份資料 */
+const addBack = computed(() => skillAddBack(record.value?.sources.beginnerSkills))
+
 function addEvent(): void {
   calibration.value?.events.push({
     id: `e${Date.now().toString(36)}`,
@@ -338,7 +365,7 @@ const debugNotes = computed(() => {
             ></span>
             <span class="num">{{ usage }} / {{ DAILY_QUOTA }}</span>
           </div>
-          <p class="hint">同步一次用 15 次。這台電腦自己數的，別台用的不算。</p>
+          <p class="hint">同步一次用 16 次。這台電腦自己數的，別台用的不算。</p>
         </template>
       </section>
 
@@ -732,6 +759,61 @@ const debugNotes = computed(() => {
                 到期日過了就自動不算，不用記得回來清。無視防禦、一般怪傷害不進戰鬥力，不用填。
                 到期那天遊戲裡「技能」那行也會變，上面的對帳會翻黃提醒你重抄。
               </p>
+            </div>
+
+            <div v-if="calibration.barrier" class="sync-block sync-block--add">
+              <div class="sync-block-head">
+                <span class="tag tag--accent">有才填 · 加回來</span>
+                <b>可疑的結界</b>
+                <span class="hint sync-inline"
+                  >結界核心的數值也併在「技能」那行裡，但算戰鬥力。照「結界核心」視窗抄</span
+                >
+              </div>
+              <div class="sync-table sync-table--4">
+                <span></span>
+                <span v-for="cell in BARRIER_CELLS" :key="cell.id" class="sync-th">{{
+                  cell.label
+                }}</span>
+                <span class="sync-rh">結界核心</span>
+                <input
+                  v-for="cell in BARRIER_CELLS"
+                  :key="cell.id"
+                  v-model="calibration.barrier[cell.id]"
+                  class="input sync-cell"
+                  inputmode="decimal"
+                  placeholder="沒有就留空"
+                />
+              </div>
+            </div>
+
+            <div class="sync-block">
+              <div class="sync-block-head">
+                <span class="tag">自動 · 加回來</span>
+                <b>女皇的祝福、P寵套組</b>
+                <span class="hint sync-inline"
+                  >一樣藏在「技能」那行裡、要算戰鬥力，但 API 撈得到，不用填</span
+                >
+              </div>
+              <p v-if="!addBack" class="hint">
+                這份存檔還沒有技能資料，目前兩項都當 0。<b>重新同步</b>一次就會自動帶入。
+              </p>
+              <ul v-else class="hint sync-auto">
+                <li>
+                  {{ addBack.empressFrom || '女皇的祝福' }}：<b>{{
+                    addBack.empress ? `攻擊力／魔力 +${addBack.empress}` : '沒有（0 級）'
+                  }}</b>
+                  <span v-if="addBack.empressFrom" class="sync-inline">
+                    （跟精靈的祝福只取較高的那個）</span
+                  >
+                </li>
+                <li>
+                  P寵套組（滴答滴答童話時間）：<b>{{
+                    addBack.petSet
+                      ? `${addBack.petSetFrom.join('＋')} → 攻擊力／魔力 +${addBack.petSet}`
+                      : '沒有'
+                  }}</b>
+                </li>
+              </ul>
             </div>
 
             <!-- 逐行對照 -->
@@ -1141,6 +1223,15 @@ const debugNotes = computed(() => {
   gap: 5px 8px;
   align-items: center;
   margin-top: 8px;
+}
+
+.sync-table--4 {
+  grid-template-columns: 132px repeat(4, minmax(0, 1fr));
+}
+
+.sync-auto {
+  margin: 6px 0 0;
+  padding-left: 18px;
 }
 
 .sync-th {

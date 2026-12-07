@@ -249,6 +249,8 @@ export const useGameStore = defineStore('app.game', () => {
       ability: raw.ability,
       title: raw.title,
       cashItems: raw.cashItems,
+      // 沒撈到就不放這一欄：跟舊存檔一樣當「不知道」，畫面會請玩家重新同步
+      ...(raw.beginnerSkills ? { beginnerSkills: raw.beginnerSkills } : {}),
     }
 
     const fam = syncedFamiliars(raw.familiars)
