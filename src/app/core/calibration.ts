@@ -4,7 +4,7 @@
 //   技能      扣掉。遊戲算戰鬥力不含技能
 //   師徒系統  扣掉。同上，而且沒有 API
 //   活動技能  加回來。它算戰鬥力，但藏在提示框「技能」那行裡，跟著被扣掉了
-//   可疑的結界 加回來。同上（結界核心的 INT／LUK／魔力／INT% 都併在「技能」那行）
+//   可疑的結界 加回來。同上（結界核心的數值都併在「技能」那行）。照核心視窗逐條抄
 //
 // 女皇的祝福與 P寵套組也是「藏在技能行、要加回來」的，但 API 給得出數值，
 // 不用手填 —— 見 skillAddBack.ts。
@@ -13,6 +13,7 @@
 // 而且過期了畫面上看不出來。零件都接上之後不需要它了。
 
 import type { ManualInput } from '@/building/core/baseline'
+import { getJobByName, getJobStatLabelsByName } from '@/data/jobs'
 
 export interface SkillInput {
   mainFlat: string
@@ -37,8 +38,34 @@ export interface EventSkill {
   critDamage: string
 }
 
-/** 可疑的結界：結界核心給的數值，照核心視窗抄 */
-export interface BarrierInput {
+/**
+ * 可疑的結界：核心視窗上的一條（「INT +65」「魔力 +42」「INT +22%」）。
+ *
+ * 照視窗原樣抄屬性名稱，不是抄「主屬／副屬」—— 核心寫的是哪個屬性就是哪個，
+ * 對這個職業有沒有用由程式判斷。用主副屬分的話，核心上的屬性不是這職業的主副屬時
+ * 會被錯放進去。
+ */
+export interface BarrierLine {
+  stat: BarrierStat
+  value: string
+}
+
+export const BARRIER_STATS = [
+  'STR',
+  'DEX',
+  'INT',
+  'LUK',
+  '攻擊力',
+  '魔力',
+  'STR%',
+  'DEX%',
+  'INT%',
+  'LUK%',
+] as const
+export type BarrierStat = (typeof BARRIER_STATS)[number]
+
+/** 73097be 那一版的四格（主屬／副屬／攻擊／主屬%）。沒發佈過，只讀來轉成逐條 */
+interface LegacyBarrier {
   main: string
   sub: string
   atk: string
@@ -50,11 +77,9 @@ export interface Calibration {
   mentor: { atk: string; bossDamage: string }
   events: EventSkill[]
   /** 後來加的，舊存檔沒有 —— 讀的地方一律當成沒填 */
-  barrier?: BarrierInput
-}
-
-export function emptyBarrier(): BarrierInput {
-  return { main: '', sub: '', atk: '', mainPercent: '' }
+  barrierLines?: BarrierLine[]
+  /** 舊格式，見 LegacyBarrier；讀到就轉成 barrierLines */
+  barrier?: LegacyBarrier
 }
 
 export function emptyCalibration(): Calibration {
@@ -72,7 +97,7 @@ export function emptyCalibration(): Calibration {
     },
     mentor: { atk: '', bossDamage: '' },
     events: [],
-    barrier: emptyBarrier(),
+    barrierLines: [],
   }
 }
 
@@ -148,10 +173,95 @@ export function activeEventTotals(events: readonly EventSkill[], now = new Date(
 
 const text = (value: number): string => (value ? String(value) : '')
 
-/** 轉成核心公式吃的輸入格式 */
-export function toManualInput(calibration: Calibration, now = new Date()): ManualInput {
+// ── 可疑的結界 ──
+
+/** 這個職業看哪些屬性。認不得的職業回 null（不猜 STR／DEX） */
+export interface JobStats {
+  main: string
+  sub: string
+  secondSub: string
+  magic: boolean
+}
+
+export function jobStatsOf(jobName: string): JobStats | null {
+  if (!getJobByName(jobName)) return null
+  const labels = getJobStatLabelsByName(jobName)
+  return { ...labels, magic: labels.main === 'INT' }
+}
+
+/** 結界的逐條清單；舊格式（四格）照職業轉回屬性名稱 */
+export function barrierLinesOf(calibration: Calibration, job: JobStats | null): BarrierLine[] {
+  if (calibration.barrierLines) return calibration.barrierLines
+  const legacy = calibration.barrier
+  if (!legacy || !job) return []
+  const lines: BarrierLine[] = [
+    { stat: job.main as BarrierStat, value: legacy.main },
+    { stat: job.sub as BarrierStat, value: legacy.sub },
+    { stat: job.magic ? '魔力' : '攻擊力', value: legacy.atk },
+    { stat: `${job.main}%` as BarrierStat, value: legacy.mainPercent },
+  ]
+  return lines.filter((line) => String(line.value).trim() !== '')
+}
+
+export type BarrierTarget = 'main' | 'sub' | 'atk' | 'mainPercent'
+
+export interface BarrierRow {
+  line: BarrierLine
+  /** 算進哪一格；null＝不算，原因在 reason */
+  target: BarrierTarget | null
+  reason: string
+}
+
+const TARGET_LABEL: Record<BarrierTarget, string> = {
+  main: '主屬',
+  sub: '副屬',
+  atk: '攻擊',
+  mainPercent: '主屬 %',
+}
+
+/** 每一條結界算進哪裡、或為什麼不算。畫面逐條顯示，不安靜地丟掉 */
+export function barrierRows(lines: readonly BarrierLine[], job: JobStats | null): BarrierRow[] {
+  return lines.map((line) => {
+    const row = (target: BarrierTarget | null, reason: string): BarrierRow => ({
+      line,
+      target,
+      reason: target ? `算進${TARGET_LABEL[target]}` : reason,
+    })
+    if (!job) return row(null, '認不得這個職業，不算')
+    if (line.stat === '攻擊力' || line.stat === '魔力') {
+      const wanted = job.magic ? '魔力' : '攻擊力'
+      return line.stat === wanted ? row('atk', '') : row(null, `這個職業看${wanted}，這條不算`)
+    }
+    if (line.stat.endsWith('%')) {
+      const base = line.stat.slice(0, -1)
+      if (base === job.main) return row('mainPercent', '')
+      if (base === job.sub || base === job.secondSub)
+        return row(null, '副屬 % 公式裡沒有這一格（還沒見過這種核心，遇到請回報）')
+      return row(null, `${base} 不是這個職業的屬性，不算`)
+    }
+    if (line.stat === job.main) return row('main', '')
+    if (line.stat === job.sub || line.stat === job.secondSub) return row('sub', '')
+    return row(null, `${line.stat} 不是這個職業的屬性，不算`)
+  })
+}
+
+function barrierTotals(rows: readonly BarrierRow[]): Record<BarrierTarget, number> {
+  const total: Record<BarrierTarget, number> = { main: 0, sub: 0, atk: 0, mainPercent: 0 }
+  for (const row of rows) if (row.target) total[row.target] += num(row.line.value)
+  return total
+}
+
+/**
+ * 轉成核心公式吃的輸入格式。
+ * job 是這隻角色的職業 —— 結界逐條抄的是屬性名稱，要知道職業才分得出主副屬；不給就不算結界。
+ */
+export function toManualInput(
+  calibration: Calibration,
+  now = new Date(),
+  job: JobStats | null = null,
+): ManualInput {
   const { skill, mentor } = calibration
-  const barrier = calibration.barrier ?? emptyBarrier()
+  const barrier = barrierTotals(barrierRows(barrierLinesOf(calibration, job), job))
   const event = activeEventTotals(calibration.events, now)
   return {
     mainSkillFlat: skill.mainFlat,
@@ -169,9 +279,9 @@ export function toManualInput(calibration: Calibration, now = new Date()): Manua
     eventAllStat: text(event.allStat),
     eventBossDmg: text(event.bossDamage),
     eventCritDmg: text(event.critDamage),
-    barrierMainStat: barrier.main,
-    barrierSubStat: barrier.sub,
-    barrierAtk: barrier.atk,
-    barrierMainStatPercent: barrier.mainPercent,
+    barrierMainStat: text(barrier.main),
+    barrierSubStat: text(barrier.sub),
+    barrierAtk: text(barrier.atk),
+    barrierMainStatPercent: text(barrier.mainPercent),
   }
 }

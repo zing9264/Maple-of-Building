@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { attackOf, skillAddBack } from '@/app/core/skillAddBack'
-import { emptyCalibration, toManualInput } from '@/app/core/calibration'
+import {
+  barrierLinesOf,
+  barrierRows,
+  emptyCalibration,
+  jobStatsOf,
+  toManualInput,
+} from '@/app/core/calibration'
 
 // 兩份都是 /character/skill?character_skill_grade=0 的實際回應（2026-12-07），只留相關的幾條
 const BISHOP = [
@@ -63,11 +69,19 @@ describe('0 轉技能裡要加回戰鬥力的兩項', () => {
   })
 })
 
-describe('可疑的結界', () => {
-  it('校正裡的結界四格接到公式的結界欄位', () => {
+describe('可疑的結界：照核心視窗逐條抄，程式判斷算進哪裡', () => {
+  const mage = jobStatsOf('主教')
+  const warrior = jobStatsOf('重砲指揮官')
+
+  it('法師的核心（實際這一顆）四條全部算進去', () => {
     const calibration = emptyCalibration()
-    calibration.barrier = { main: '65', sub: '65', atk: '42', mainPercent: '22' }
-    expect(toManualInput(calibration)).toMatchObject({
+    calibration.barrierLines = [
+      { stat: 'INT', value: '65' },
+      { stat: 'LUK', value: '65' },
+      { stat: '魔力', value: '42' },
+      { stat: 'INT%', value: '22' },
+    ]
+    expect(toManualInput(calibration, new Date(), mage)).toMatchObject({
       barrierMainStat: '65',
       barrierSubStat: '65',
       barrierAtk: '42',
@@ -75,9 +89,46 @@ describe('可疑的結界', () => {
     })
   })
 
-  it('舊存檔的校正沒有結界欄位也不會壞', () => {
+  it('同一顆 INT／LUK 核心給戰士 → 一條都不算，而且說得出原因', () => {
+    const lines = [
+      { stat: 'INT', value: '65' },
+      { stat: '魔力', value: '42' },
+      { stat: 'INT%', value: '22' },
+    ] as const
+    const rows = barrierRows([...lines], warrior)
+    expect(rows.map((row) => row.target)).toEqual([null, null, null])
+    expect(rows[1].reason).toContain('攻擊力')
     const calibration = emptyCalibration()
-    delete calibration.barrier
-    expect(toManualInput(calibration).barrierAtk).toBe('')
+    calibration.barrierLines = [...lines]
+    expect(toManualInput(calibration, new Date(), warrior).barrierMainStat).toBe('')
+  })
+
+  it('副屬 % 公式沒有這一格 → 不算，但不安靜丟掉', () => {
+    const [row] = barrierRows([{ stat: 'LUK%', value: '10' }], mage)
+    expect(row.target).toBeNull()
+    expect(row.reason).toContain('副屬 %')
+  })
+
+  it('認不得的職業不猜 STR／DEX', () => {
+    expect(jobStatsOf('不存在的職業')).toBeNull()
+    expect(barrierRows([{ stat: 'STR', value: '10' }], null)[0].target).toBeNull()
+  })
+
+  it('舊格式（主屬／副屬／攻擊／主屬% 四格）照職業轉回屬性名稱', () => {
+    const calibration = emptyCalibration()
+    delete calibration.barrierLines
+    calibration.barrier = { main: '65', sub: '65', atk: '42', mainPercent: '22' }
+    expect(barrierLinesOf(calibration, mage)).toEqual([
+      { stat: 'INT', value: '65' },
+      { stat: 'LUK', value: '65' },
+      { stat: '魔力', value: '42' },
+      { stat: 'INT%', value: '22' },
+    ])
+  })
+
+  it('舊存檔什麼都沒有也不會壞', () => {
+    const calibration = emptyCalibration()
+    delete calibration.barrierLines
+    expect(toManualInput(calibration, new Date(), mage).barrierAtk).toBe('')
   })
 })

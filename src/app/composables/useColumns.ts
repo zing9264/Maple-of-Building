@@ -9,7 +9,7 @@
 
 import { computed } from 'vue'
 import type { EquipmentItem } from '@/building/services/nexonApi'
-import { toManualInput } from '../core/calibration'
+import { jobStatsOf, toManualInput } from '../core/calibration'
 import { familiarSummary } from '../core/familiars'
 import { petLoadout, type PetItem } from '../core/pets'
 import { assignSlot, equipmentOf, type AppItem, type SlotMap } from '../core/inventory'
@@ -24,7 +24,11 @@ export function useColumns() {
   const game = useGameStore()
 
   const record = computed(() => game.active)
-  const manual = computed(() => (record.value ? toManualInput(record.value.calibration) : {}))
+  const manual = computed(() =>
+    record.value
+      ? toManualInput(record.value.calibration, new Date(), jobStatsOf(record.value.sources.job))
+      : {},
+  )
 
   const familiarOf = (map: SlotMap): FamiliarSummary => familiarSummary(map, game.familiarItems)
 

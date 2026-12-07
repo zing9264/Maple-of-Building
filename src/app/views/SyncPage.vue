@@ -16,10 +16,13 @@ import {
 import { useApiKeyStore } from '@/building/stores/apiKey'
 import { tooltipView } from '@/building/core/tooltipView'
 import {
+  BARRIER_STATS,
   EVENT_PRESETS,
-  emptyBarrier,
+  barrierLinesOf,
+  barrierRows,
   isExpired,
-  type BarrierInput,
+  jobStatsOf,
+  type BarrierLine,
   type EventSkill,
   type SkillInput,
 } from '../core/calibration'
@@ -200,21 +203,41 @@ const statLabels = computed(() =>
   worn.value ? [worn.value.labels.main, worn.value.labels.sub, worn.value.labels.attack] : [],
 )
 
-// 舊存檔的校正沒有結界這一欄；補一份空的，輸入框才綁得上（空的＝沒填，不影響計算）
+// ── 可疑的結界 ──
+
+const jobStats = computed(() => (record.value ? jobStatsOf(record.value.sources.job) : null))
+
+// 舊存檔沒有逐條清單：補一份（舊的四格照職業轉成屬性名稱），輸入框才綁得上
 watch(
-  calibration,
-  (value) => {
-    if (value && !value.barrier) value.barrier = emptyBarrier()
+  [calibration, jobStats],
+  ([value, job]) => {
+    if (!value || value.barrierLines) return
+    value.barrierLines = barrierLinesOf(value, job)
+    delete value.barrier
   },
   { immediate: true },
 )
 
-const BARRIER_CELLS = computed<ReadonlyArray<{ id: keyof BarrierInput; label: string }>>(() => [
-  { id: 'main', label: statLabels.value[0] ?? '主屬性' },
-  { id: 'sub', label: statLabels.value[1] ?? '副屬性' },
-  { id: 'atk', label: statLabels.value[2] ?? '攻擊力' },
-  { id: 'mainPercent', label: `${statLabels.value[0] ?? '主屬性'} %` },
-])
+/** 每一條算進哪裡、或為什麼不算 */
+const barrierView = computed(() =>
+  barrierRows(calibration.value?.barrierLines ?? [], jobStats.value),
+)
+
+function addBarrierLine(): void {
+  const list = calibration.value?.barrierLines
+  if (!list) return
+  const used = new Set(list.map((line) => line.stat))
+  // 預設帶這職業還沒填過的主屬 → 副屬 → 攻擊 → 主屬 %，照核心視窗常見的順序
+  const job = jobStats.value
+  const order = job ? [job.main, job.sub, job.magic ? '魔力' : '攻擊力', `${job.main}%`] : ['STR']
+  const stat = (order.find((name) => !used.has(name as BarrierLine['stat'])) ??
+    'STR') as BarrierLine['stat']
+  list.push({ stat, value: '' })
+}
+
+function removeBarrierLine(index: number): void {
+  calibration.value?.barrierLines?.splice(index, 1)
+}
 
 /** 女皇的祝福、P寵套組：從 0 轉技能 API 來。null＝這份存檔沒有那份資料 */
 const addBack = computed(() => skillAddBack(record.value?.sources.beginnerSkills))
@@ -761,28 +784,42 @@ const debugNotes = computed(() => {
               </p>
             </div>
 
-            <div v-if="calibration.barrier" class="sync-block sync-block--add">
+            <div v-if="calibration.barrierLines" class="sync-block sync-block--add">
               <div class="sync-block-head">
                 <span class="tag tag--accent">有才填 · 加回來</span>
                 <b>可疑的結界</b>
                 <span class="hint sync-inline"
-                  >結界核心的數值也併在「技能」那行裡，但算戰鬥力。照「結界核心」視窗抄</span
+                  >結界核心的數值也併在「技能」那行裡，但算戰鬥力。照「結界核心」視窗一條一條抄</span
                 >
+                <span class="grow"></span>
+                <button type="button" class="btn btn--sm" @click="addBarrierLine">＋ 加一條</button>
               </div>
-              <div class="sync-table sync-table--4">
-                <span></span>
-                <span v-for="cell in BARRIER_CELLS" :key="cell.id" class="sync-th">{{
-                  cell.label
-                }}</span>
-                <span class="sync-rh">結界核心</span>
+              <p v-if="!calibration.barrierLines.length" class="hint">沒有就不用填。</p>
+              <div
+                v-for="(row, index) in barrierView"
+                :key="index"
+                class="row sync-barrier"
+                :class="{ 'sync-barrier--off': !row.target }"
+              >
+                <select
+                  v-model="calibration.barrierLines[index].stat"
+                  class="input sync-barrier-stat"
+                >
+                  <option v-for="stat in BARRIER_STATS" :key="stat" :value="stat">
+                    {{ stat }}
+                  </option>
+                </select>
+                <span>+</span>
                 <input
-                  v-for="cell in BARRIER_CELLS"
-                  :key="cell.id"
-                  v-model="calibration.barrier[cell.id]"
-                  class="input sync-cell"
+                  v-model="calibration.barrierLines[index].value"
+                  class="input sync-cell sync-barrier-value"
                   inputmode="decimal"
-                  placeholder="沒有就留空"
+                  placeholder="數值"
                 />
+                <span class="hint sync-inline grow">{{ row.reason }}</span>
+                <button type="button" class="btn btn--sm" @click="removeBarrierLine(index)">
+                  移除
+                </button>
               </div>
             </div>
 
@@ -1225,8 +1262,21 @@ const debugNotes = computed(() => {
   margin-top: 8px;
 }
 
-.sync-table--4 {
-  grid-template-columns: 132px repeat(4, minmax(0, 1fr));
+.sync-barrier {
+  margin-top: 6px;
+  gap: 8px;
+}
+
+.sync-barrier-stat {
+  width: 96px;
+}
+
+.sync-barrier-value {
+  width: 90px;
+}
+
+.sync-barrier--off .sync-inline {
+  color: var(--warn-color);
 }
 
 .sync-auto {
