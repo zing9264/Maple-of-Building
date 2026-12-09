@@ -76,6 +76,8 @@ export interface CharacterSources {
   pets: PetInfo[]
   symbols: SymbolItem[]
   hyperStat: HyperStatEntry[]
+  /** 極限屬性還沒配的點數。舊的同步紀錄沒有 —— 重新同步才有 */
+  hyperStatRemain?: number
   hexaStat: HexaStatCore[]
   union: UnionData
   ability: string[]
@@ -151,6 +153,11 @@ export interface LoadoutResult {
   breakdown: EquipmentBreakdown
   fields: FieldValues
   power: number
+  /**
+   * 同一套裝備、只把極限屬性換成另一組之後的戰鬥力。
+   * 極限屬性最佳化要試幾百種配點 —— 裝備那一大段不用每次重算。
+   */
+  powerWithHyper: (entries: readonly HyperStatEntry[]) => number
   stats: LoadoutStats
   /** 只有「身上」那一欄有意義：重建值對 API 面板 */
   checks: PanelCheck[]
@@ -191,14 +198,15 @@ export function computeLoadout(
   })
   const aggregated = breakdown.total
 
-  const derived = combineBaselines([
+  const hyperSource = hyperBaseline(character.hyperStat)
+  const sourceList: BaselineSource[] = [
     apBaseline(character.stat),
     equipmentBaseline(aggregated),
     flatOnlyEquipmentBaseline(
       aggregateEquipment({ items: flatOnly, setEffects: [], characterLevel: character.level }),
     ),
     symbolBaseline(character.symbols),
-    hyperBaseline(character.hyperStat),
+    hyperSource,
     petBaseline(character.pets),
     familiarBaseline(
       familiar.magicPowerPercent,
@@ -216,7 +224,9 @@ export function computeLoadout(
     hexaBaseline(character.hexaStat, slots.main),
     skillBaseline(manual, slots),
     mentorBaseline(manual, slots),
-  ])
+  ]
+  const hyperIndex = sourceList.indexOf(hyperSource)
+  const derived = combineBaselines(sourceList)
 
   // 武器校正跟著**這套裝備裡的那把武器**走，不是角色的設定 ——
   // 換了武器就用新武器的星力／卷軸／星火階重算
@@ -242,19 +252,21 @@ export function computeLoadout(
   )
   // 女皇的祝福、P寵套組：從 0 轉技能來。舊存檔沒有就是 0（畫面會請玩家重新同步）
   const addBack = skillAddBack(character.beginnerSkills)
-  const fields = assembleFields(
-    derived,
-    {
-      ...manual,
-      empressBless: manual.empressBless ?? String(addBack?.empress ?? 0),
-      petAtk: manual.petAtk ?? String(addBack?.petSet ?? 0),
-    },
-    slots,
-    panel,
-    { adjWeaponAtk: correction },
-    // API 的面板含同步當下的 buff，傷害類一律從零件加總
-    { damageFrom: 'sources' },
-  )
+  const fieldsOf = (from: CombinedBaseline): FieldValues =>
+    assembleFields(
+      from,
+      {
+        ...manual,
+        empressBless: manual.empressBless ?? String(addBack?.empress ?? 0),
+        petAtk: manual.petAtk ?? String(addBack?.petSet ?? 0),
+      },
+      slots,
+      panel,
+      { adjWeaponAtk: correction },
+      // API 的面板含同步當下的 buff，傷害類一律從零件加總
+      { damageFrom: 'sources' },
+    )
+  const fields = fieldsOf(derived)
 
   const context: CombatPowerContext = {
     jobCategory: job.category ?? 'normal',
@@ -280,6 +292,11 @@ export function computeLoadout(
     breakdown,
     fields,
     power: powerValue(calculatePower(fields, context)) ?? 0,
+    powerWithHyper: (entries) => {
+      const swapped = [...sourceList]
+      swapped[hyperIndex] = hyperBaseline(entries)
+      return powerValue(calculatePower(fieldsOf(combineBaselines(swapped)), context)) ?? 0
+    },
     stats: {
       main: rebuildPanelValue(value('baseMain'), value('percentMain'), value('noApplyMain')),
       sub: rebuildPanelValue(value('baseSub'), value('percentSub'), value('noApplySub')),

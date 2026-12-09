@@ -379,6 +379,8 @@ export interface RawCharacterData {
   pets: PetInfo[]
   symbols: SymbolItem[]
   hyperStat: HyperStatEntry[]
+  /** 目前套用那一組極限屬性還沒配的點數；API 沒給是 null */
+  hyperStatRemain: number | null
   hexaStat: HexaStatCore[]
   familiars: FamiliarData
   union: UnionData
@@ -579,6 +581,7 @@ export async function fetchCharacter(
       pets: normalizePets(petRes),
       symbols: symbolRes.symbol ?? [],
       hyperStat: pickActiveHyperStat(hyperRes),
+      hyperStatRemain: activeHyperRemain(hyperRes),
       hexaStat: collectHexaCores(hexaRes),
       familiars: {
         linkSlots: familiarRes.familiar_link_slot ?? [],
@@ -730,6 +733,13 @@ function pickActiveHyperStat(res: Record<string, unknown>): HyperStatEntry[] {
   const active = String(res.use_preset_no ?? '1')
   const preset = res[`hyper_stat_preset_${active}`] ?? res.hyper_stat_preset_1
   return Array.isArray(preset) ? (preset as HyperStatEntry[]) : []
+}
+
+/** 目前套用那一組極限屬性的剩餘點數（hyper_stat_preset_N_remain_point） */
+function activeHyperRemain(res: Record<string, unknown>): number | null {
+  const active = String(res.use_preset_no ?? '1')
+  const value = Number(res[`hyper_stat_preset_${active}_remain_point`])
+  return Number.isFinite(value) && value >= 0 ? value : null
 }
 
 /** HEXA 屬性核心分散在 character_hexa_stat_core、_2、_3 三個欄位 */

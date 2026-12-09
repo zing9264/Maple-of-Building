@@ -46,6 +46,7 @@ import {
 } from '../core/recipe'
 import CubeDialog from '../components/CubeDialog.vue'
 import SpecEfficiency from '../components/SpecEfficiency.vue'
+import HyperOptimizer from '../components/HyperOptimizer.vue'
 import { SECONDARY_PARTS } from '@/building/data/equipSlots'
 import { useCraftStore } from '../stores/craft'
 
@@ -623,6 +624,9 @@ function onInfo(card: Omit<InfoCard, 'x' | 'y'> | null, event: MouseEvent): void
 
       <!-- 規格效率表：挑詞用的換算 -->
       <SpecEfficiency :set-id="viewing" />
+
+      <!-- 極限屬性最佳化：同樣的點數換最好的配法 -->
+      <HyperOptimizer :set-id="viewing" />
 
       <!-- 生效中的套裝 -->
       <section class="card sets">

@@ -244,6 +244,9 @@ export const useGameStore = defineStore('app.game', () => {
       pets: raw.pets ?? [],
       symbols: raw.symbols,
       hyperStat: raw.hyperStat,
+      ...(raw.hyperStatRemain !== null && raw.hyperStatRemain !== undefined
+        ? { hyperStatRemain: raw.hyperStatRemain }
+        : {}),
       hexaStat: raw.hexaStat,
       union: raw.union,
       ability: raw.ability,
