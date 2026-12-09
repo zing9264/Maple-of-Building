@@ -1,6 +1,6 @@
 [package]
 name = "maplebuilding-app"
-version = "0.2.4"
+version = "0.2.5"
 description = "楓之谷角色構築模擬器"
 edition = "2021"
 
